@@ -155,8 +155,10 @@ export class TouchControls {
     this.zone.addEventListener('pointerdown', (event) => {
       event.preventDefault();
       this.zone.classList.add('is-down');
-      this.input()?.press('open');
     }, { signal });
+    // The action goes on the click, not the pointerdown: a touch's pointerdown is no user activation (Safari, Chrome on
+    // Android), so the new tab a link zone opens was blocked as a pop-up; the tap's click is one, like a tap on the board.
+    this.zone.addEventListener('click', () => this.input()?.press('open'), { signal });
     for (const type of ['pointerup', 'pointercancel', 'pointerleave'] as const) this.zone.addEventListener(type, () => this.zone.classList.remove('is-down'), { signal });
     this.zone.addEventListener('contextmenu', (event) => event.preventDefault(), { signal });
     const side = document.createElement('div');
