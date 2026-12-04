@@ -46,6 +46,8 @@ export const STAMP_ICONS: Record<string, string> = {
   splinters: f('M2.5 11.5l7.6-1.4 1 1.6-1.2 1 1.4 1.3-8.2 1.5z') + f('M21.5 11.5l-7.6-1.4-1 1.6 1.2 1-1.4 1.3 8.2 1.5z') + s('M12 4.5v2.5M8.5 6l1 1.8M15.5 6l-1 1.8'),
   // A star.
   festive: f('M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.5l-5.4 3 1.2-6-4.5-4.2 6.1-.7z'),
+  // An egg with a zigzag crack across it.
+  'easter-egg': s('M12 3c3.6 0 6.5 5.3 6.5 9.8 0 4.4-2.9 8.2-6.5 8.2s-6.5-3.8-6.5-8.2C5.5 8.3 8.4 3 12 3z') + s('M6 12.5l2.2-1.6 2 2 2-2.2 2 2.1 2.1-1.8 1.7 1.3'),
 };
 
 /** The badge's markup for a sticker (empty when it has no icon). */

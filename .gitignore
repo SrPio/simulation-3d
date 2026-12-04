@@ -22,3 +22,4 @@ assets/renders/**/compare-*.png
 
 # Downloaded third-party source packs (see the scripts that read them for the URLs).
 assets/external/
+assets/print/

@@ -8,10 +8,15 @@ const memory = () => {
   return { store, getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => void store.set(key, value) };
 };
 
-test('every section fills one page of slots with unique ids and known art', () => {
-  assert.equal(STAMPS.length, STAMP_SECTIONS.length * SLOTS_PER_PAGE);
+test('every section fits one page of slots with unique ids and known art', () => {
+  // The first three sections are full; «Más secretos» began with the easter egg and fills up later.
+  assert.equal(STAMPS.length, 19);
   assert.equal(new Set(STAMPS.map((stamp) => stamp.id)).size, STAMPS.length);
-  for (const section of STAMP_SECTIONS) assert.equal(STAMPS.filter((stamp) => stamp.section === section).length, SLOTS_PER_PAGE);
+  for (const section of STAMP_SECTIONS) {
+    const count = STAMPS.filter((stamp) => stamp.section === section).length;
+    assert.ok(count >= 1 && count <= SLOTS_PER_PAGE, `${section}: ${count}`);
+    if (section !== 'extra') assert.equal(count, SLOTS_PER_PAGE, section);
+  }
   for (const stamp of STAMPS) assert.ok(stamp.art === 'head' || stamp.art in ACTION_ICONS, stamp.art);
 });
 

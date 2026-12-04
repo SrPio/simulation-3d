@@ -3,11 +3,12 @@ import { SOUND_FILES, type RecordedSound } from './soundFiles.ts';
 /** Sounds made in the browser instead of recorded: the swing of a blow, a chick's cheep, a bottle popping, a Rubik's cube
  * layer clicking round, a neon sign lighting; for Halloween a pumpkin bursting, a candy ticking on the ground and the
  * cauldron's brew bubbling as the rider pops in or out; for Christmas a snowball bursting, a snowman crumbling, the
- * sleigh's bells and footsteps crunching in the snow or tapping on the frozen pond. */
-export type SynthSound = 'whoosh' | 'chirp' | 'pop' | 'twist' | 'neon' | 'splat' | 'candy' | 'bubble' | 'jingle' | 'stepSnow' | 'bark';
+ * sleigh's bells and footsteps crunching in the snow or tapping on the frozen pond; the easter egg's shell cracking and
+ * the sparkle of the board coming out of it. */
+export type SynthSound = 'whoosh' | 'chirp' | 'pop' | 'twist' | 'neon' | 'splat' | 'candy' | 'bubble' | 'jingle' | 'stepSnow' | 'bark' | 'crack' | 'chime' | 'whum';
 export type SoundName = RecordedSound | SynthSound;
 /** Continuous sounds whose level and pitch follow something: the office chair's casters, the soda fizzing, the hoverboard's hum. */
-export type LoopName = 'rolling' | 'fizz' | 'hover';
+export type LoopName = 'rolling' | 'fizz' | 'hover' | 'hoverSilver';
 
 /**
  * How a sound plays. `velocity` is what the caller passes (an impact speed in m/s, a blow's power 0…1):
@@ -63,6 +64,11 @@ export const SOUNDS: Record<SoundName, SoundDef> = {
   pop: fixed(0.9, [0.9, 1.1], 150),
   twist: fixed(0.4, [0.85, 1.2], 60),
   neon: fixed(0.5, [1, 1], 800),
+  // The easter egg: its shell cracking (louder with each kick) and the sparkle when the board comes out.
+  crack: impact(0, 1, [0.45, 1], [0.9, 1.15], 80),
+  chime: fixed(0.6, [1, 1], 800),
+  // The silver hoverboard settling onto its cushion of air after a hop or getting on.
+  whum: fixed(0.55, [0.92, 1.08], 120),
   splat: impact(0, 0.15, [0.55, 1], [0.85, 1.1], 80),
   candy: impact(0.6, 0.3, [0.1, 0.45], [0.9, 1.4], 35),
   bubble: fixed(0.7, [0.9, 1.1], 200),
@@ -387,6 +393,70 @@ export class Sounds {
           osc.stop(t + offset + 0.3);
         }
       }
+    } else if (name === 'crack' && this.noise) {
+      // An eggshell giving way: a few dry ticks of bright noise close together, over a small knock.
+      for (const [offset, level, pitch] of [[0, 1, 1], [0.035, 0.6, 1.25], [0.07, 0.75, 0.85], [0.11, 0.35, 1.4]]) {
+        const source = context.createBufferSource();
+        source.buffer = this.noise;
+        const filter = context.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.value = 3400 * rate * pitch;
+        filter.Q.value = 1.4;
+        const tick = context.createGain();
+        tick.gain.setValueAtTime(volume * level, t + offset);
+        tick.gain.exponentialRampToValueAtTime(0.0001, t + offset + 0.03);
+        source.connect(filter).connect(tick).connect(master);
+        source.start(t + offset, Math.random() * 0.5, 0.04);
+      }
+      const osc = context.createOscillator();
+      osc.frequency.setValueAtTime(420 * rate, t);
+      osc.frequency.exponentialRampToValueAtTime(160, t + 0.06);
+      gain.gain.setValueAtTime(volume * 0.5, t);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.08);
+      osc.connect(gain);
+      osc.start(t);
+      osc.stop(t + 0.09);
+    } else if (name === 'whum' && this.noise) {
+      // A cushion of air taking the weight: a low sine that drops in pitch under a soft, dark breath of noise.
+      const osc = context.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(150 * rate, t);
+      osc.frequency.exponentialRampToValueAtTime(55 * rate, t + 0.22);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(volume * 0.9, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+      osc.connect(gain);
+      osc.start(t);
+      osc.stop(t + 0.32);
+      const source = context.createBufferSource();
+      source.buffer = this.noise;
+      const filter = context.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(900 * rate, t);
+      filter.frequency.exponentialRampToValueAtTime(200, t + 0.25);
+      const breath = context.createGain();
+      breath.gain.setValueAtTime(0.0001, t);
+      breath.gain.exponentialRampToValueAtTime(volume * 0.35, t + 0.03);
+      breath.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+      source.connect(filter).connect(breath).connect(master);
+      source.start(t, Math.random() * 0.5, 0.3);
+    } else if (name === 'chime') {
+      // Something magical appearing: a quick rising arpeggio of bell-like notes with a shimmer on top.
+      for (const [index, note] of [1046.5, 1318.5, 1568, 2093, 2637].entries()) {
+        const offset = index * 0.065;
+        for (const [ratio, level] of [[1, 1], [2.01, 0.3], [3.02, 0.12]]) {
+          const osc = context.createOscillator();
+          const ring = context.createGain();
+          osc.type = 'sine';
+          osc.frequency.value = note * ratio * rate;
+          ring.gain.setValueAtTime(0.0001, t + offset);
+          ring.gain.exponentialRampToValueAtTime(volume * 0.28 * level, t + offset + 0.006);
+          ring.gain.exponentialRampToValueAtTime(0.0001, t + offset + 0.9 - index * 0.08);
+          osc.connect(ring).connect(master);
+          osc.start(t + offset);
+          osc.stop(t + offset + 0.95);
+        }
+      }
     } else if (name === 'neon') {
       // A neon tube striking: a low electric hum that stutters on, then settles.
       const osc = context.createOscillator();
@@ -420,9 +490,11 @@ export class Sounds {
       source.buffer = buffer;
       source.loop = true;
       const filter = context.createBiquadFilter();
-      filter.type = name === 'fizz' ? 'highpass' : name === 'hover' ? 'bandpass' : 'lowpass';
-      // The hoverboard's hum is a narrow band of air: a soft, steady whirr.
+      filter.type = name === 'fizz' ? 'highpass' : name === 'hover' || name === 'hoverSilver' ? 'bandpass' : 'lowpass';
+      // The snow hoverboard's hum is a narrow band of air: a soft, steady whirr. The silver one's band is narrower and
+      // higher: an electric whine.
       if (name === 'hover') filter.Q.value = 6;
+      if (name === 'hoverSilver') filter.Q.value = 16;
       const gain = context.createGain();
       gain.gain.value = 0;
       source.connect(filter).connect(gain).connect(this.master);
@@ -432,9 +504,11 @@ export class Sounds {
     }
     const t = context.currentTime;
     // The casters stay a soft, dark rumble: a low ceiling on the filter and a quiet level even at full speed.
-    const frequency = name === 'fizz' ? 2200 + brightness * 2600 : name === 'hover' ? 240 + brightness * 520 : 120 + brightness * 480;
+    const frequency = name === 'fizz' ? 2200 + brightness * 2600 : name === 'hover' ? 240 + brightness * 520
+      : name === 'hoverSilver' ? 620 + brightness * 1100 : 120 + brightness * 480;
     loop.filter.frequency.setTargetAtTime(frequency, t, 0.05);
-    loop.gain.gain.setTargetAtTime(Math.max(0, level) * (name === 'fizz' ? 0.5 : name === 'hover' ? 0.5 : 0.22), t, 0.06);
+    const volume = name === 'fizz' || name === 'hover' ? 0.5 : name === 'hoverSilver' ? 0.6 : 0.22;
+    loop.gain.gain.setTargetAtTime(Math.max(0, level) * volume, t, 0.06);
   }
 
   dispose(): void {

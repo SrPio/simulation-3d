@@ -98,6 +98,8 @@ class SledRunGame {
   constructor(body: HTMLElement, hooks: SledHooks) {
     this.hooks = hooks;
     body.classList.add('sled-body');
+    // Development only: `simulationSled` is the running game, for the promo recorder's pilot (scripts/record_shots.ts).
+    if (import.meta.env.DEV) (window as unknown as { simulationSled?: unknown }).simulationSled = this;
     body.innerHTML = `
       <div class="sled" data-owns-keys tabindex="0" data-i18n-label="games.sled">
         <div class="sled-stage"></div>

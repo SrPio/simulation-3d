@@ -7,13 +7,14 @@ import './toasts.css';
 import './desktop/desktop.css';
 import { LANGUAGES, getLanguage, initialLanguage, isLanguage, setLanguage, t, type MessageKey } from '../core/i18n.ts';
 import { QUALITY, isQualityId, readPreferences, savePreferences } from '../core/quality.ts';
+import { isBoardKind } from '../core/hoverboard.ts';
 import { StartScreen } from './StartScreen.ts';
 import { TouchControls } from './TouchControls.ts';
 import { NitroGauge } from './NitroGauge.ts';
 import { readDog, saveDog } from '../core/dog.ts';
 import { Toasts } from './Toasts.ts';
 import { StampBook, stampCount } from '../core/stamps.ts';
-import { PINS, PinBook, pinsOnMap } from '../core/pins.ts';
+import { EASTER_PIN, PINS, PinBook, pinsOnMap } from '../core/pins.ts';
 import { earned, readProgress, saveProgress, trackProgress } from '../core/achievements.ts';
 import { HintRules, readLaptopFound, saveLaptopFound, type HintId } from './toastRules.ts';
 import { Desktop } from './desktop/Desktop.ts';
@@ -68,6 +69,12 @@ app.innerHTML = `
         <button type="button" class="tool-toggle" id="camera-free" aria-pressed="false" aria-describedby="camera-copy"><span class="toggle-track" aria-hidden="true"></span><span data-i18n="camera.free"></span></button>
         <span id="camera-copy" class="sr-only" data-i18n="camera.copy"></span>
       </div>
+      <div class="tool-group" role="group" aria-labelledby="board-label" id="board-choice" hidden>
+        <span class="tool-label" id="board-label" data-i18n="board.label"></span>
+        <div class="tool-segmented">
+          ${(['snow', 'silver'] as const).map((id) => `<button type="button" data-board-choice="${id}" aria-pressed="false" data-i18n="board.${id}"></button>`).join('')}
+        </div>
+      </div>
       <div class="tool-group" role="group" aria-labelledby="motion-label">
         <span class="tool-label" id="motion-label" data-i18n="motion.label"></span>
         <button type="button" class="tool-toggle" id="reduced-motion" aria-pressed="false" aria-describedby="motion-copy"><span class="toggle-track" aria-hidden="true"></span><span data-i18n="motion.reduced"></span></button>
@@ -107,6 +114,8 @@ const zoomControls = element<HTMLDivElement>('#zoom-controls');
 const ZOOM_STEP = 1.25;
 const qualityButtons = Array.from(app.querySelectorAll<HTMLButtonElement>('[data-quality]'));
 const languageButtons = Array.from(app.querySelectorAll<HTMLButtonElement>('[data-language]'));
+const boardChoice = element<HTMLDivElement>('#board-choice');
+const boardButtons = Array.from(app.querySelectorAll<HTMLButtonElement>('[data-board-choice]'));
 const listeners = new AbortController();
 /** The character starts on the room floor near its open front corner, facing +X (the way out towards the intro), so the whole room shows. */
 const SPAWN = { position: { x: 2.3, z: 2.3 }, yaw: Math.PI / 2 };
@@ -259,7 +268,8 @@ function pickPin(id: string): void {
   host.dataset.seasonPinsGot = String(Object.keys(pins.state.got).length);
   const pin = PINS.find((item) => item.id === id);
   const picture = pin ? `<img src="${import.meta.env.BASE_URL}${pin.image}" alt="">` : STAMP_ICON;
-  toasts.show({ id: `pin-${id}`, text: t('pins.got', { name: t(`pins.${id}.name` as MessageKey) }), art: picture, duration: 8 });
+  const text = pin?.kind === 'earned' ? 'pins.earned' : 'pins.got';
+  toasts.show({ id: `pin-${id}`, text: t(text, { name: t(`pins.${id}.name` as MessageKey) }), art: picture, duration: 8 });
   sounds.play('best');
 }
 const progress = readProgress(storage);
@@ -269,10 +279,13 @@ function checkStamps(): void {
   const state = host.dataset;
   if (trackProgress(state, progress)) saveProgress(storage, progress);
   for (const id of earned(state, progress, stamps.state)) stamps.unlock(id);
+  // The easter egg broken (now, or on a visit before this pin existed) gives the silver hoverboard's pin too.
+  if (state.easter === 'hatched' && !pins.state.got[EASTER_PIN]) pickPin(EASTER_PIN);
 }
 // Development only: `simulationStamps.unlock('konami')` in the console tries a sticker by hand.
 if (import.meta.env.DEV) (window as unknown as { simulationStamps: StampBook }).simulationStamps = stamps;
-// Development only: `simulationViewer()?.unlockBoardNow()` unlocks the Christmas hoverboard without hunting the snowmen.
+// Development only: `simulationViewer()?.unlockBoardNow()` unlocks the Christmas hoverboard without hunting the snowmen
+// (`unlockBoardNow('silver')` breaks the easter egg).
 if (import.meta.env.DEV) (window as unknown as { simulationViewer: () => CharacterViewer | undefined }).simulationViewer = () => viewer;
 desktop.setApps(desktopApps({
   launch: (id) => desktop.launch(id),
@@ -323,7 +336,7 @@ function laptopKey(): string {
   return 'L';
 }
 
-/** The key that calls the snow hoverboard: H, the pad's right stick (R3) or the touch button. */
+/** The key that calls the hoverboard (snow or silver): H, the pad's right stick (R3) or the touch button. */
 function boardKey(): string {
   const root = document.documentElement.dataset;
   if (root.input === 'touch') return t('toast.boardKeyTouch');
@@ -450,8 +463,20 @@ function updateMovement(state: MovementState | null): void {
   reset.disabled = state !== 'ready' && state !== 'interacting';
 }
 
+/**
+ * «Tabla · Nieve / Plateada»: only while both hoverboards can be ridden (the snow one at Christmas, the silver one
+ * once the easter egg is broken); the one pressed is the one H calls from the next jump on.
+ */
+function applyBoards(): void {
+  const available = viewer?.availableBoards ?? [];
+  boardChoice.hidden = available.length < 2;
+  const active = viewer?.activeBoard;
+  for (const button of boardButtons) button.setAttribute('aria-pressed', String(button.dataset.boardChoice === active));
+}
+
 /** The options panel: closed by default for a clean view; Escape, a click outside or the button close it. */
 function setMenu(open: boolean): void {
+  if (open) applyBoards();
   tools.hidden = !open;
   menuToggle.setAttribute('aria-expanded', String(open));
   menuToggle.setAttribute('aria-label', t(open ? 'menu.close' : 'menu.open'));
@@ -477,7 +502,16 @@ function mount(): void {
     movement: (state) => { if (live()) updateMovement(state); },
     run: (on) => { if (live()) touchControls.setRunning(on); },
     laptop: (open) => { if (live()) onLaptop(open); },
-    board: () => { if (live()) toasts.show({ id: 'board', text: t('toast.board', { key: boardKey() }), icon: 'jump', duration: 9 }); },
+    board: () => {
+      if (!live()) return;
+      applyBoards();
+      toasts.show({ id: 'board', text: t('toast.board', { key: boardKey() }), icon: 'jump', duration: 9 });
+    },
+    easter: () => {
+      if (!live()) return;
+      applyBoards();
+      toasts.show({ id: 'silver-board', text: t('toast.silverBoard', { key: boardKey() }), icon: 'jump', duration: 9 });
+    },
     pin: (id) => { if (live()) pickPin(id); },
     dog: (present) => {
       if (!live() || !present || dogGreeted || !started) return;
@@ -546,6 +580,14 @@ for (const button of qualityButtons) {
     savePreferences(storage, preferences);
     applyPreferences();
     viewer?.setQuality(quality);
+  }, { signal: listeners.signal });
+}
+for (const button of boardButtons) {
+  button.addEventListener('click', () => {
+    const kind = button.dataset.boardChoice;
+    if (!isBoardKind(kind)) return;
+    viewer?.setActiveBoard(kind);
+    applyBoards();
   }, { signal: listeners.signal });
 }
 cameraFree.addEventListener('click', () => {

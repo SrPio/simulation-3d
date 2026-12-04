@@ -135,6 +135,14 @@
 .album-stamp small { font-size: 0.68em; color: var(--ink-soft); line-height: 1.2; }
 /* A locked sticker's clue keeps two lines' room, as a got one's name and date do, so every stamp is the same size. */
 .album-stamp.is-locked small { min-height: 2.4em; }
+/* A section not full yet: its free places are dashed outlines, waiting for stickers still to come. */
+.album-stamp.is-empty .album-stamp-face { background: none; filter: none; border: 0.12em dashed #c9bb9f; border-radius: 0.2em; }
+.album-stamp.is-empty .album-stamp-face::before { display: none; }
+.album-stamp.is-empty::after { content: ''; min-height: 2.4em; }
+
+/* The endpaper before the inside back cover: the head, faint, over the paper. */
+.album-endpaper { flex: 1; display: grid; place-items: center; opacity: 0.18; }
+.album-endpaper svg { width: 55%; height: auto; fill: none; stroke: var(--ink-soft); stroke-width: 1.4; }
 
 /* Coming soon and the inside back cover. */
 .album-ghosts { flex: 1; display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.9em; padding: 0.6em 0 1.6em; }

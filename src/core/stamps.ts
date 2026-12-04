@@ -4,10 +4,18 @@
  * they go through, and the page shows a toast when it opens.
  */
 
-export type StampSection = 'world' | 'games' | 'secrets';
+export type StampSection = 'world' | 'games' | 'secrets' | 'extra';
 
-/** The album's sections in page order: one page each. */
-export const STAMP_SECTIONS: readonly StampSection[] = ['world', 'games', 'secrets'];
+/**
+ * The album's sections in page order: one page each. `extra` («Más secretos») started with the easter egg and has room
+ * for more hidden things later; like `secrets`, its stickers keep their names hidden until got.
+ */
+export const STAMP_SECTIONS: readonly StampSection[] = ['world', 'games', 'secrets', 'extra'];
+
+/** Sections whose stickers show only a vague clue until got. */
+export function isSecretSection(section: StampSection): boolean {
+  return section === 'secrets' || section === 'extra';
+}
 
 /**
  * One sticker. `art` names the silhouette drawn on it for now (src/ui/silhouettes.ts ACTION_ICONS, or 'head' for the
@@ -38,6 +46,7 @@ export const STAMPS: readonly Stamp[] = [
   { id: 'hoverboard', section: 'secrets', art: 'jump' },
   { id: 'splinters', section: 'secrets', art: 'punch' },
   { id: 'festive', section: 'secrets', art: 'head' },
+  { id: 'easter-egg', section: 'extra', art: 'kick' },
 ];
 
 export const STAMPS_KEY = 'simulation-3d:stamps';

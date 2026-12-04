@@ -1,5 +1,5 @@
 import { Group, SRGBColorSpace, Sprite, SpriteMaterial, Texture, TextureLoader } from 'three';
-import type { Pin } from '../core/pins.ts';
+import type { SeasonPin as Pin } from '../core/pins.ts';
 
 /**
  * How a pin shows on the map: a small flat picture standing `lift` metres over the ground, always facing the camera

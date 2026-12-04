@@ -17,8 +17,10 @@ import { KeyboardInput, type HoldAction, type PressAction } from '../input/Keybo
 import {
   EXPECTED_BYTES, boxingFile, circuitFile, colombiaFile, disposeObjects, loadBoxing, loadColombia, laptopFile, loadCharacter, loadChick, loadModelFile, loadCircuit, loadLaptop, loadOutside, loadRoom,
   loadUnivalle, modelVersions, outsideFile, roomFile, univalleFile, experienceFile, loadExperience, halloweenFile, loadHalloween,
-  christmasFile, loadChristmas, type ModelVersionId, type SceneId,
+  christmasFile, loadChristmas, easterFile, loadEaster, type ModelVersionId, type SceneId,
 } from '../core/loadAssets';
+import { EGG, eggState, readEggHatched, saveEggHatched } from '../core/easterEgg.ts';
+import { EasterEggView, takeEaster } from '../scene/EasterEgg.ts';
 import { DOWNLOAD_SHARE, ProgressMeter } from '../core/loadProgress.ts';
 import { distanceGain, type SoundName, type Sounds } from '../audio/Sounds.ts';
 import { pieceSound } from '../audio/pieceSounds.ts';
@@ -59,10 +61,11 @@ import { SNOWFALL, SnowFall } from '../scene/SnowFall.ts';
 import { SnowGround } from '../scene/SnowGround.ts';
 import { SnowPlay } from '../scene/SnowPlay.ts';
 import { CountdownBoard } from '../scene/CountdownBoard.ts';
-import { BOARD, STANCE_TURN, boardAt, boardJump, boardSpeed, boardStep, deckHeight, hopFraction, type BoardState, type BoardWorld } from '../world/boardDrive.ts';
+import { SILVER_BOARD, SNOW_BOARD, STANCE_TURN, boardAt, boardJump, boardSpeed, boardStep, deckHeight, hopFraction, riseStep, type BoardSpec, type BoardState, type BoardWorld } from '../world/boardDrive.ts';
+import { HoverRipples } from '../scene/HoverRipples.ts';
 import { BOARD_BONES, poseBoard } from '../character/boardPose.ts';
 import { SnowmenHunt } from '../world/snowmenHunt.ts';
-import { readBoardUnlocked, saveBoardUnlocked } from '../core/hoverboard.ts';
+import { availableBoards, pickBoard, readBoardChoice, readBoardUnlocked, saveBoardChoice, saveBoardUnlocked, type BoardKind } from '../core/hoverboard.ts';
 import { printSpot, snowAt, type BareGround } from '../world/snowPrints.ts';
 import { pompomAt, pompomStep, type PompomState } from '../character/pompom.ts';
 import { HatTail, type TailBinding } from '../character/hatTail.ts';
@@ -81,7 +84,7 @@ import { sweep, type Box2, type Floor } from '../world/collisions.ts';
 import { fontsReady } from '../core/fonts.ts';
 import { LIKE_KEY, LikeKey } from '../scene/LikeKey.ts';
 import { SeasonPins } from '../scene/SeasonPins.ts';
-import { pinReached, type Pin } from '../core/pins.ts';
+import { pinReached, type SeasonPin } from '../core/pins.ts';
 import type { LikeCounter } from '../core/likes.ts';
 
 export type ViewPreset = 'front' | 'left' | 'right' | 'back' | 'three-quarter';
@@ -135,7 +138,7 @@ type ViewerOptions = {
   /** Room only: the shared like counter, shown on the like key on the ground (stepping on it likes the project). */
   likes?: LikeCounter;
   /** Room only: the season pins lying on the map to be picked up (src/core/pins.ts pinsOnMap). */
-  pins?: readonly Pin[];
+  pins?: readonly SeasonPin[];
   /** Room only: Canela, the pet, is already with the character from the start (brought on an earlier visit). */
   dog?: boolean;
 };
@@ -174,6 +177,8 @@ type ViewerEvents = {
   laptop?: (open: boolean, place: LaptopPlace) => void;
   /** Christmas: every snowman was destroyed and the snow hoverboard is unlocked (once, when it happens). */
   board?: () => void;
+  /** The easter egg behind the room broke and let out the silver hoverboard (once, when it happens). */
+  easter?: () => void;
   /** A season pin was walked over and picked up (once each). */
   pin?: (id: string) => void;
   /** Canela came (jumping in beside the character, or there from the start) or went home. */
@@ -183,6 +188,8 @@ type ViewerEvents = {
 const LOCOMOTION = new Set(['idle', 'walk', 'run', 'jump']);
 /** How quickly the camera catches up with the character (1/s); frame-rate independent. */
 const FOLLOW_RATE = 4;
+/** On a hoverboard the follow camera trails the character by at most about this much (m) at any speed. */
+const BOARD_LAG = 1.1;
 /** On a touch screen the room camera starts this much closer than the widest zoom (the zoom limits stay the same). */
 const TOUCH_ZOOM = 1.2;
 /** How fast the zoom buttons ease the camera to their zoom (per second; instant with reduced motion). */
@@ -215,6 +222,8 @@ function openLink(href: string): void {
 const XMAS = { every: 0.55, back: 1.6, up: 2.2 } as const;
 const UP = new Vector3(0, 1, 0);
 type BoardPhase = 'locked' | 'ready' | 'mounting' | 'riding' | 'dismounting';
+/** A hoverboard in the slot: its object, the feet's places on the deck, its jet lights and how it rides. */
+type BoardRig = { kind: BoardKind; object: Object3D; front: Object3D; back: Object3D; jets: MeshStandardMaterial[]; spec: BoardSpec };
 /**
  * Christmas: the sleigh's footprint round its base (m): to each side (its thrusters included), ahead to the curl of its
  * runners and behind to the end of its thrusters (create_christmas.py SLEIGH and THRUSTER).
@@ -325,6 +334,12 @@ export class CharacterViewer {
   private about?: AboutPlaza;
   /** The years-of-experience Rubik's cube that solves itself when the character comes near. */
   private rubik?: RubikMonument;
+  /** The easter egg behind the room (and, once broken, its halves and the silver hoverboard coming out of it). */
+  private easter?: EasterEggView;
+  /** Kicks the egg has taken this visit, and whether it is broken (on this visit or an earlier one). */
+  private eggKicks = 0;
+  private eggHatched = false;
+  private eggShadow = -1;
   /** Spray-painted words and symbols on the outside's surfaces and ground (graffitiData.ts). */
   private graffiti?: Graffiti;
   /** The standing targets and their scoreboard, and the round being played on their lane. */
@@ -404,7 +419,16 @@ export class CharacterViewer {
    * the character's facing when it jumped; `boardWeight` how much of the stance pose holds.
    */
   private hunt?: SnowmenHunt;
-  private board?: { object: Object3D; front: Object3D; back: Object3D; pads: Object3D[] };
+  /**
+   * The hoverboards (one slot: H calls only the active one, `boardKind`): the snow one (Christmas) and the silver one
+   * (the easter egg's), each with its object, feet, jet lights and riding numbers; which are unlocked, and the choice
+   * made in the menu (or the last unlocked). The choice is taken at the next jump on, never while riding.
+   */
+  private readonly boards: Partial<Record<BoardKind, BoardRig>> = {};
+  private readonly boardUnlocked: Record<BoardKind, boolean> = { snow: false, silver: false };
+  private boardChoice?: BoardKind;
+  private boardKind?: BoardKind;
+  private ripples?: HoverRipples;
   private boardPhase: BoardPhase = 'locked';
   private boardPopped = false;
   private boardState?: BoardState;
@@ -638,7 +662,7 @@ export class CharacterViewer {
       const track = (file: string) => meter.file(file, EXPECTED_BYTES[file] ?? 1_000_000);
       // The graffiti are painted in a worker meanwhile (seconds of canvas work that would freeze the loading screen).
       const paintings = this.inRoom && GRAFFITI.length ? paintGraffiti(this.graffitiSpots) : Promise.resolve([]);
-      const [, gltf, roomGltf, laptopGltf, outsideGltf, circuitGltf, colombiaGltf, boxingGltf, univalleGltf, experienceGltf, halloweenGltf, christmasGltf, graffitiPaintings] = await Promise.all([
+      const [, gltf, roomGltf, laptopGltf, outsideGltf, circuitGltf, colombiaGltf, boxingGltf, univalleGltf, experienceGltf, easterGltf, halloweenGltf, christmasGltf, graffitiPaintings] = await Promise.all([
         // The canvas labels below are painted once, so the typeface must be loaded first (fontsReady never rejects).
         fontsReady(),
         loadCharacter(this.options.modelId, this.abort.signal, track(modelVersions[this.options.modelId].file)),
@@ -650,6 +674,7 @@ export class CharacterViewer {
         this.inRoom ? loadBoxing(this.abort.signal, track(boxingFile)) : Promise.resolve(undefined),
         this.inRoom ? loadUnivalle(this.abort.signal, track(univalleFile)) : Promise.resolve(undefined),
         this.inRoom ? loadExperience(this.abort.signal, track(experienceFile)) : Promise.resolve(undefined),
+        this.inRoom ? loadEaster(this.abort.signal, track(easterFile)) : Promise.resolve(undefined),
         this.halloween ? loadHalloween(this.abort.signal, track(halloweenFile)) : Promise.resolve(undefined),
         this.christmas ? loadChristmas(this.abort.signal, track(christmasFile)) : Promise.resolve(undefined),
         paintings,
@@ -666,7 +691,7 @@ export class CharacterViewer {
       const extras = [circuitGltf, colombiaGltf, boxingGltf, univalleGltf, experienceGltf, this.dress ? { scene: this.dress.world, scenes: [] } : undefined,
         this.xmas ? { scene: this.xmas.world, scenes: [] } : undefined];
       const scenes = [...gltf.scenes, ...(roomGltf?.scenes ?? []), ...(laptopGltf?.scenes ?? []), ...(outsideGltf?.scenes ?? []), ...extras.flatMap((extra) => extra?.scenes ?? []),
-        ...(halloweenGltf?.scenes ?? []), ...(christmasGltf?.scenes ?? [])];
+        ...(halloweenGltf?.scenes ?? []), ...(christmasGltf?.scenes ?? []), ...(easterGltf?.scenes ?? [])];
       if (this.disposed) {
         disposeObjects(scenes);
         return;
@@ -677,6 +702,7 @@ export class CharacterViewer {
         // The circuit is read as part of the outside: its pieces, decor, floors and zones join the outside's.
         for (const extra of extras) if (outsideGltf && extra) outsideGltf.scene.add(extra.scene as Object3D);
         if (outsideGltf) await this.addOutside(outsideGltf.scene, graffitiPaintings);
+        if (easterGltf) this.addEaster(easterGltf.scene);
         this.placeInRoom(roomGltf.scene);
         // Everything receives shadows; only furniture casts them. Floor, walls, posters and the
         // window backdrop cannot shadow anything visible, so they stay out of the shadow pass.
@@ -758,7 +784,7 @@ export class CharacterViewer {
       this.scene.add(this.model);
       if (this.room) this.scene.add(this.room);
       if (this.outside) this.scene.add(this.outside);
-      for (const object of [this.bags.length ? this.bagRoot : undefined, this.ground?.mesh, this.shadows?.mesh, this.areas?.root, this.floorTexts?.mesh, this.signpost?.root, this.pieces?.root, this.about?.root, this.rubik?.root, this.targetsView?.root, this.circuit?.root, this.graffiti?.root, this.candyBurst?.root, this.sky?.root, this.likeKey?.view.root, this.seasonPins?.root,
+      for (const object of [this.bags.length ? this.bagRoot : undefined, this.ground?.mesh, this.shadows?.mesh, this.areas?.root, this.floorTexts?.mesh, this.signpost?.root, this.pieces?.root, this.about?.root, this.rubik?.root, this.targetsView?.root, this.circuit?.root, this.graffiti?.root, this.candyBurst?.root, this.sky?.root, this.likeKey?.view.root, this.seasonPins?.root, this.easter?.root,
         this.lights?.mesh, this.snowFall?.points, this.snowPlay?.root, this.snowPrints?.mesh, this.countdown?.mesh]) if (object) this.scene.add(object);
       if (!this.ground) this.createFloor(this.mixer ? 0 : box.min.y);
       this.frameLights();
@@ -1053,8 +1079,11 @@ export class CharacterViewer {
     this.likeShadow = this.options.likes ? this.bagShadow + this.bags.length : -1;
     // Canela's after everything else.
     this.dogShadow = this.bagShadow + this.bags.length + (this.options.likes ? 1 : 0);
-    this.shadows = new BlobShadows(this.dogShadow + 1, data.groundY);
+    // Then three for the easter egg and its two halves.
+    this.eggShadow = this.dogShadow + 1;
+    this.shadows = new BlobShadows(this.eggShadow + 3, data.groundY);
     this.shadows.hide(this.dogShadow);
+    for (let k = 0; k < 3; k++) this.shadows.hide(this.eggShadow + k);
     this.scene.add(this.baseballs.root, this.dust.root);
     if (this.options.dog) this.dogWanted = true;
     for (const [index, sign] of data.signs.entries()) {
@@ -1370,9 +1399,19 @@ export class CharacterViewer {
       physics.onImpact = (impact) => {
         const source = impact.source;
         const name: SoundName = source === 'laptop' ? 'laptop' : source === 'pumpkin' ? 'splat' : source === 'candy' ? 'candy' : source === 'chick' ? 'chirp'
-          : source === 'bag' || source === 'baseball' ? 'rubber' : source === 'snowball' ? 'snowSplat' : source === 'gift' ? 'cardboard' : pieceSound(this.pieceList[source]);
+          : source === 'bag' || source === 'baseball' ? 'rubber' : source === 'snowball' ? 'snowSplat' : source === 'gift' ? 'cardboard'
+          : source === 'egg' ? 'plastic' : pieceSound(this.pieceList[source]);
         this.sound(name, impact.speed, impact.position);
       };
+      // The easter egg (or its halves, broken on an earlier visit) take part from now on.
+      if (this.easter) {
+        if (this.eggHatched) {
+          for (const kind of ['bottom', 'top'] as const) physics.addEggPart(kind, this.easter.restPose(kind));
+        } else {
+          physics.addEggPart('egg', this.easter.restPose('egg'));
+        }
+        physics.onEggKick = (point) => this.kickEgg(new Vector3(point.x, point.y, point.z));
+      }
       // A fence breaking cracks like wood; a snowman coming apart thuds softly in the snow.
       physics.onBreak = (key) => this.sound(key.startsWith('snowman') ? 'snowBreak' : 'woodHeavy', 6);
       // The sleigh knocks things over along its whole length, not just round its seat.
@@ -1382,6 +1421,62 @@ export class CharacterViewer {
     } catch {
       // Without the physics chunk the pieces simply stay where they stand.
     }
+  }
+
+  /** The easter egg behind the room, read from easter.glb: whole, or its halves when it was broken on an earlier visit. */
+  private addEaster(scene: Object3D): void {
+    const parts = takeEaster(scene);
+    if (!parts) return;
+    this.eggHatched = readEggHatched(boardStorage());
+    this.easter = new EasterEggView(parts, { renderer: this.renderer, shadows: this.shadows, shadowStart: this.eggShadow, hatched: this.eggHatched });
+    this.host.dataset.easter = eggState(0, this.eggHatched);
+    this.setupSilverBoard(parts.board);
+  }
+
+  /** A kick reached the egg: it cracks more, and the last kick breaks it. */
+  private kickEgg(point: Vector3): void {
+    if (!this.easter || this.eggHatched) return;
+    this.eggKicks += 1;
+    this.sound('crack', Math.min(1, 0.45 + this.eggKicks * 0.12), point);
+    if (this.eggKicks < EGG.kicks) {
+      this.easter.crack(point, this.eggKicks, this.view.getWorldDirection(new Vector3()).negate());
+      this.host.dataset.easter = eggState(this.eggKicks, false);
+      return;
+    }
+    this.hatchEgg();
+  }
+
+  /** The egg breaks: its halves fly apart, the silver hoverboard comes out, and it stays broken from now on. */
+  private hatchEgg(): void {
+    const easter = this.easter;
+    if (!easter || this.eggHatched) return;
+    this.eggHatched = true;
+    saveEggHatched(boardStorage());
+    const pose = easter.eggPose();
+    const physics = this.physics;
+    if (physics) {
+      const egg = physics.eggParts.find((part) => part.kind === 'egg');
+      if (egg) physics.removeEggPart(egg);
+      const away = this.model ? new Vector3(pose.position.x - this.model.position.x, 0, pose.position.z - this.model.position.z).normalize() : new Vector3(1, 0, 0);
+      const side = new Vector3(-away.z, 0, away.x);
+      const both = { position: { x: pose.position.x, y: pose.position.y, z: pose.position.z }, quaternion: { x: pose.quaternion.x, y: pose.quaternion.y, z: pose.quaternion.z, w: pose.quaternion.w } };
+      physics.addEggPart('bottom', both, { x: away.x * 0.8, y: 1.2, z: away.z * 0.8 }, { x: side.x * 2, y: 0, z: side.z * 2 }, easter.restPose('bottom'));
+      physics.addEggPart('top', both, { x: away.x * 1.6 + side.x * 1.4, y: 4.2, z: away.z * 1.6 + side.z * 1.4 }, { x: side.x * 7, y: 3, z: side.z * 7 }, easter.restPose('top'));
+    }
+    easter.hatch(this.reducedMotion);
+    this.sound('pop', 1, pose.position);
+    this.sound('splat', 0.7, pose.position);
+    this.sound('chime', 1, pose.position);
+    this.host.dataset.easter = 'hatched';
+    this.unlockBoard('silver');
+    this.events.easter?.();
+  }
+
+  /** Development: break the egg at once, as if kicked five times. */
+  hatchEggNow(): void {
+    if (!this.easter || this.eggHatched) return;
+    this.eggKicks = EGG.kicks - 1;
+    this.kickEgg(this.easter.middle());
   }
 
   private addLaptop(laptop: Group): void {
@@ -1459,7 +1554,7 @@ export class CharacterViewer {
     }
     if (this.onBoard) {
       // On the hoverboard Space hops it; nothing else (seats, the laptop, throws, blows) until getting off.
-      if (action === 'jump' && this.boardPhase === 'riding' && this.boardState && boardJump(this.boardState)) this.sound('whoosh');
+      if (action === 'jump' && this.boardPhase === 'riding' && this.boardState && boardJump(this.boardState, this.boardSpec)) this.sound('whoosh');
       return;
     }
     if (action === 'jump' && this.riding) {
@@ -1579,7 +1674,7 @@ export class CharacterViewer {
     const yaw = this.controller.yaw;
     const forward = { x: Math.sin(yaw), z: Math.cos(yaw) };
     const point = bone.getWorldPosition(new Vector3()).add(new Vector3(forward.x * spec.reach, 0, forward.z * spec.reach));
-    let hits = this.physics.strike(this.controller.position, point, forward, strike.power);
+    let hits = this.physics.strike(this.controller.position, point, forward, strike.power, strike.kind === 'kick');
     const ground = this.outsideData?.groundY ?? 0;
     if (!this.riding && this.chairDrive && strikeChair(this.chairDrive, { x: point.x, y: point.y - ground, z: point.z }, forward, strike.power)) hits++;
     this.host.dataset.strikeHits = String(hits);
@@ -2677,16 +2772,92 @@ export class CharacterViewer {
     const front = object?.getObjectByName('Hoverboard_Foot_front');
     const back = object?.getObjectByName('Hoverboard_Foot_back');
     if (!object || !front || !back) return;
-    const pads = [0, 1].map((i) => object.getObjectByName(`Hoverboard_Pad_${i}`)).filter((pad): pad is Object3D => !!pad);
-    object.removeFromParent();
-    // Kept in the scene, tiny, so its shaders compile with the rest; it grows when it is called.
-    object.scale.setScalar(1e-4);
-    this.scene.add(object);
-    this.board = { object, front, back, pads };
+    this.addBoardRig({ kind: 'snow', object, front, back, jets: [], spec: SNOW_BOARD });
     this.hunt = new SnowmenHunt(this.pieceList.flatMap((piece, index) => piece.prop === 'snowman' && piece.joint ? [{ index, joint: piece.joint }] : []));
-    this.hunt.onAll = () => this.unlockBoard();
-    this.setBoardPhase(readBoardUnlocked(boardStorage()) ? 'ready' : 'locked');
+    this.hunt.onAll = () => this.unlockBoard('snow');
+    this.boardUnlocked.snow = readBoardUnlocked(boardStorage());
     this.host.dataset.snowmenDown = `0/${this.hunt.total}`;
+    this.refreshBoards();
+  }
+
+  /**
+   * The silver hoverboard to ride: a copy of the one in easter.glb (that one comes out of the egg), with its own jet
+   * lights so they pulse with this one's speed; unlocked for good once the egg has been broken.
+   */
+  private setupSilverBoard(source: Object3D): void {
+    const object = source.clone(true);
+    object.position.set(0, 0, 0);
+    object.quaternion.identity();
+    object.visible = true;
+    const jets: MeshStandardMaterial[] = [];
+    object.traverse((child) => {
+      if (!(child instanceof Mesh)) return;
+      const material = child.material as MeshStandardMaterial;
+      if (!material.name.startsWith('SilverJet') || material.name.startsWith('SilverJetCup')) return;
+      child.material = material.clone();
+      jets.push(child.material as MeshStandardMaterial);
+    });
+    const front = object.getObjectByName('Hoverboard_Foot_front');
+    const back = object.getObjectByName('Hoverboard_Foot_back');
+    if (!front || !back) return;
+    this.addBoardRig({ kind: 'silver', object, front, back, jets, spec: SILVER_BOARD });
+    this.boardUnlocked.silver = this.eggHatched;
+    this.refreshBoards();
+  }
+
+  private addBoardRig(rig: BoardRig): void {
+    rig.object.removeFromParent();
+    // Kept in the scene, tiny, so its shaders compile with the rest; it grows when it is called.
+    rig.object.scale.setScalar(1e-4);
+    this.scene.add(rig.object);
+    this.boards[rig.kind] = rig;
+  }
+
+  /** The board in the slot, if any. */
+  private get board(): BoardRig | undefined {
+    return this.boardKind ? this.boards[this.boardKind] : undefined;
+  }
+
+  private get boardSpec(): BoardSpec {
+    return this.board?.spec ?? SNOW_BOARD;
+  }
+
+  /** The boards that can be ridden now (the snow one only with Christmas on). */
+  get availableBoards(): BoardKind[] {
+    return availableBoards({ christmas: !!this.boards.snow, snow: this.boardUnlocked.snow, silver: !!this.boards.silver && this.boardUnlocked.silver });
+  }
+
+  /** The board H calls next: the one chosen in the menu, or the last unlocked. */
+  get activeBoard(): BoardKind | undefined {
+    return pickBoard(this.boardChoice, this.availableBoards);
+  }
+
+  /**
+   * Choose the board H calls (the menu's «Tabla»). Kept for the next visits; while riding, the board in use stays and the
+   * choice takes over at the next jump on.
+   */
+  setActiveBoard(kind: BoardKind): void {
+    if (!this.availableBoards.includes(kind)) return;
+    this.boardChoice = kind;
+    saveBoardChoice(boardStorage(), kind);
+    this.refreshBoards();
+  }
+
+  /** After a board is unlocked or chosen: the slot's board and the hooks (data-board, -board-kind, -board-snow, -board-silver). */
+  private refreshBoards(): void {
+    this.boardChoice ??= readBoardChoice(boardStorage());
+    if (!this.onBoard) {
+      this.boardKind = this.activeBoard;
+      this.setBoardPhase(this.boardKind ? 'ready' : 'locked');
+    }
+    const data = this.host.dataset;
+    const kind = this.boardKind ?? 'none';
+    if (data.boardKind !== kind) data.boardKind = kind;
+    for (const name of ['snow', 'silver'] as const) {
+      const value = this.boardUnlocked[name] ? 'unlocked' : 'locked';
+      const key = name === 'snow' ? 'boardSnow' : 'boardSilver';
+      if (data[key] !== value) data[key] = value;
+    }
   }
 
   private setBoardPhase(phase: BoardPhase): void {
@@ -2699,18 +2870,27 @@ export class CharacterViewer {
     return this.boardPhase === 'mounting' || this.boardPhase === 'riding' || this.boardPhase === 'dismounting';
   }
 
-  /** The last snowman crumbled: the board is the season's prize. */
-  private unlockBoard(): void {
-    if (this.boardPhase !== 'locked') return;
-    saveBoardUnlocked(boardStorage());
-    this.setBoardPhase('ready');
-    this.sound('jingle');
-    this.events.board?.();
+  /**
+   * A board is unlocked: the last snowman crumbled (the snow board, this season) or the egg broke (the silver one, for
+   * good). It becomes the one H calls (the last unlocked), from the next jump on if another is being ridden.
+   */
+  private unlockBoard(kind: BoardKind): void {
+    if (this.boardUnlocked[kind]) return;
+    this.boardUnlocked[kind] = true;
+    if (kind === 'snow') {
+      saveBoardUnlocked(boardStorage());
+      this.sound('jingle');
+    }
+    this.boardChoice = kind;
+    saveBoardChoice(boardStorage(), kind);
+    this.refreshBoards();
+    if (kind === 'snow') this.events.board?.();
   }
 
-  /** Development and recording: unlock the board without hunting the snowmen. */
-  unlockBoardNow(): void {
-    this.unlockBoard();
+  /** Development and recording: unlock a board without hunting the snowmen or breaking the egg. */
+  unlockBoardNow(kind: BoardKind = 'snow'): void {
+    if (kind === 'silver') this.hatchEggNow();
+    else this.unlockBoard('snow');
   }
 
   /** H: jump onto the board (it appears under the feet in the air) or off it (it shrinks away). */
@@ -2732,6 +2912,11 @@ export class CharacterViewer {
     }
     if (this.boardPhase !== 'ready' || interaction.phase !== 'free' || this.riding || controller.jumping || this.throwing || this.strike) return;
     if (!this.isLocomotion(this.activeClip) || !this.actions.has(jumpClip)) return;
+    // The board chosen since the last ride takes the slot now.
+    this.refreshBoards();
+    if (!this.board) return;
+    // The silver board still floating where the egg broke is the one called: it goes from there.
+    if (this.boardKind === 'silver') this.easter?.takeBoard();
     this.syncGait();
     const data = this.outsideData;
     const ground = groundAt(controller.position, data) - data.groundY;
@@ -2742,6 +2927,7 @@ export class CharacterViewer {
     this.boardLean = restLean();
     this.boardTrail = undefined;
     this.board.object.scale.setScalar(1e-4);
+    this.ripples?.clear();
     controller.speed = 0;
     this.driving = true;
     if (!this.playing) this.setPlaying(true);
@@ -2758,6 +2944,10 @@ export class CharacterViewer {
     this.board?.object.scale.setScalar(1e-4);
     this.boardWeight = 0;
     this.options.sounds?.loop('hover', 0);
+    this.options.sounds?.loop('hoverSilver', 0);
+    this.ripples?.clear();
+    // A board chosen or unlocked meanwhile takes the slot.
+    this.refreshBoards();
   }
 
   /** What the board collides with (the character's own boxes) and the ground under it (ramps, the room's step). */
@@ -2790,16 +2980,17 @@ export class CharacterViewer {
       const intent = this.keyboard?.intent ?? { forward: 0, right: 0, run: false };
       const direction = CharacterController.direction(intent, this.controls.getAzimuthalAngle());
       const push = Math.min(Math.hypot(intent.forward, intent.right), 1);
-      const impact = boardStep(state, { x: direction.x * push, z: direction.z * push }, delta, world);
+      const impact = boardStep(state, { x: direction.x * push, z: direction.z * push }, delta, world, board.spec);
+      riseStep(state, delta, board.spec);
       if (impact > 2) this.sound('crash', impact);
-      if (this.boardWasAirborne && !state.airborne) this.sound('stepSnow', 3);
+      if (this.boardWasAirborne && !state.airborne) this.sound(board.kind === 'snow' ? 'stepSnow' : 'whum', 3);
       this.boardWasAirborne = state.airborne;
       this.placeOnBoard(1);
       this.host.dataset.locomotion = 'board';
     } else {
       // Getting on or off: the board drifts on with what speed it had and slows down.
       this.boardTime += delta;
-      boardStep(state, { x: 0, z: 0 }, delta, world);
+      boardStep(state, { x: 0, z: 0 }, delta, world, board.spec);
       const spec = controller.jumpSpec;
       const hop = hopFraction(this.boardTime, spec.duration, spec.air);
       const takeOff = spec.air[0] * spec.duration;
@@ -2818,7 +3009,7 @@ export class CharacterViewer {
           this.boardWasAirborne = false;
           this.selectClip('idle');
           this.placeOnBoard(1);
-          this.sound('stepSnow', 3);
+          this.sound(board.kind === 'snow' ? 'stepSnow' : 'whum', 3);
         }
       } else {
         const shrink = Math.min(Math.max((this.boardTime - takeOff) / 0.25, 0), 1);
@@ -2847,7 +3038,28 @@ export class CharacterViewer {
     controller.yaw = state.heading;
     const position = `${state.x.toFixed(2)},${state.z.toFixed(2)}`;
     if (this.host.dataset.position !== position) this.host.dataset.position = position;
-    this.boardSnow(state);
+    if (board.kind === 'snow') this.boardSnow(state);
+    else this.silverEffects(state, delta);
+  }
+
+  /**
+   * The silver board's levitation: rings spreading on the ground under it (fainter the higher it floats) and its jets
+   * pulsing, brighter as it speeds up.
+   */
+  private silverEffects(state: BoardState, delta: number): void {
+    const board = this.board;
+    if (!board || !this.outsideData) return;
+    const speed = Math.min(boardSpeed(state) / board.spec.maxSpeed, 1);
+    const grown = Math.min(board.object.scale.x, 1);
+    const pulse = this.reducedMotion ? 0 : Math.sin(state.clock * 7) * 0.35;
+    for (const jet of board.jets) jet.emissiveIntensity = (2.2 + speed * 2.6 + pulse + Math.max(0, state.accel) * 0.25) * grown;
+    if (!this.ripples) {
+      this.ripples = new HoverRipples();
+      this.scene.add(this.ripples.mesh);
+    }
+    const on = this.boardPhase === 'riding' && !this.reducedMotion;
+    const at = { x: state.x, y: this.outsideData.groundY + state.y, z: state.z, height: deckHeight(state, true, board.spec) + (state.airborne ? state.y - this.boardWorld().ground(state.x, state.z) : 0), speed };
+    this.ripples.update(delta, on ? at : undefined);
   }
 
   /**
@@ -2860,7 +3072,7 @@ export class CharacterViewer {
     const model = this.model;
     if (!state || !board || !model || !this.outsideData) return;
     const ground = this.outsideData.groundY + state.y;
-    const deck = ground + deckHeight(state, this.reducedMotion);
+    const deck = ground + deckHeight(state, this.reducedMotion, board.spec);
     board.object.position.set(state.x, deck, state.z);
     // Heading about +Y, then the bank about the nose: the toe side (the rider's front) goes down in a turn to the right.
     board.object.quaternion.setFromAxisAngle(UP, state.heading).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), -state.bank));
@@ -2874,10 +3086,10 @@ export class CharacterViewer {
     this.elevation = model.position.y;
   }
 
-  /** A puff of snow round the board as it appears or goes. */
+  /** A puff of snow round the snow board as it appears or goes (the silver one only flashes its jets). */
   private boardPuff(count: number): void {
     const state = this.boardState;
-    if (!state || !this.snowPlay || this.reducedMotion || !this.outsideData) return;
+    if (!state || !this.snowPlay || this.reducedMotion || !this.outsideData || this.board?.kind !== 'snow') return;
     this.snowPlay.puff({ x: state.x, y: this.outsideData.groundY + state.y + 0.1, z: state.z }, count, 0.08, { x: state.vx * 0.3, y: 0, z: state.vz * 0.3 }, 1.8);
   }
 
@@ -2956,8 +3168,11 @@ export class CharacterViewer {
       sounds.loop('hover', 0);
       return;
     }
-    const speed = Math.min(boardSpeed(state) / BOARD.maxSpeed, 1);
-    sounds.loop('hover', this.boardPhase === 'riding' ? 0.25 + speed * 0.5 : 0.15, state.airborne ? 0.8 : speed);
+    const speed = Math.min(boardSpeed(state) / this.boardSpec.maxSpeed, 1);
+    // Each board its own hum: the snow one's whirr of air, the silver one's electric whine.
+    const [hum, still] = this.board?.kind === 'silver' ? ['hoverSilver', 'hover'] as const : ['hover', 'hoverSilver'] as const;
+    sounds.loop(still, 0);
+    sounds.loop(hum, this.boardPhase === 'riding' ? 0.25 + speed * 0.5 : 0.15, state.airborne ? 0.8 : speed);
   }
 
   /** Half the soda drops in low quality or with reduced motion. */
@@ -3121,6 +3336,10 @@ export class CharacterViewer {
       this.checkTech();
     }
     this.syncBags();
+    if (this.easter) {
+      this.easter.sync(this.physics);
+      this.easter.update(delta, { x, z }, this.reducedMotion);
+    }
     this.targetsView?.update(delta, this.reducedMotion);
     this.updateReveal(delta);
     if (this.thrown.length || this.physics?.retired.length) this.syncThrown(delta);
@@ -3360,7 +3579,12 @@ export class CharacterViewer {
     const target = this.focusTarget();
     const before = this.focus.clone();
     if (this.reducedMotion) this.focus.copy(target);
-    else this.focus.lerp(target, 1 - Math.exp(-delta * FOLLOW_RATE));
+    else {
+      // On a hoverboard the camera keeps up harder, so the silver one at full speed stays near the middle of the view.
+      const speed = this.onBoard && this.boardState ? boardSpeed(this.boardState) : 0;
+      const rate = Math.max(FOLLOW_RATE, speed / BOARD_LAG);
+      this.focus.lerp(target, 1 - Math.exp(-delta * rate));
+    }
     const shift = this.focus.clone().sub(before);
     if (shift.lengthSq() === 0) return;
     this.camera.position.add(shift);
@@ -3978,6 +4202,8 @@ export class CharacterViewer {
     this.signpost?.dispose();
     this.about?.dispose();
     this.rubik?.dispose();
+    this.easter?.dispose();
+    this.ripples?.dispose();
     this.likeKey?.view.dispose();
     this.seasonPins?.dispose();
     if (this.options.likes) this.options.likes.onChange = undefined;

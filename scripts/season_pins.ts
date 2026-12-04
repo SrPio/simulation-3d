@@ -22,6 +22,8 @@ type Source = {
 
 const SOURCES: Source[] = [
   { file: 'christmas-snowman.jpg', id: 'christmas-snowman', height: 480, holes: [] },
+  // The character riding the silver hoverboard out of the easter egg (earned, not found on the map).
+  { file: 'easter-hoverboard.png', id: 'easter-hoverboard', height: 480, holes: [[525, 720]] },
 ];
 
 /** Runs in the page: cuts the drawing out and returns it as a WebP data URL and its size. */
@@ -126,7 +128,7 @@ const page = await browser.newPage();
 await mkdir(`${root}public/pins`, { recursive: true });
 for (const source of SOURCES) {
   const bytes = await readFile(`${root}assets/pins/${source.file}`);
-  const url = `data:image/jpeg;base64,${bytes.toString('base64')}`;
+  const url = `data:image/${source.file.endsWith('.png') ? 'png' : 'jpeg'};base64,${bytes.toString('base64')}`;
   const result = await page.evaluate(cut, { url, height: source.height, holes: source.holes });
   const webp = Buffer.from(result.url.split(',')[1], 'base64');
   await writeFile(`${root}public/pins/${source.id}.webp`, webp);

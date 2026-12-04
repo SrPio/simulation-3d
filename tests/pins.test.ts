@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { Texture } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MESSAGES, type MessageKey } from '../src/core/i18n.ts';
-import { PINS, PINS_KEY, PIN_REACH, PinBook, albumPins, pinEdition, pinReached, pinsOnMap, readPins } from '../src/core/pins.ts';
+import { EASTER_PIN, PINS, PINS_KEY, PIN_REACH, PinBook, albumPins, pinEdition, pinReached, pinsOnMap, readPins } from '../src/core/pins.ts';
 import { takeChristmas } from '../src/scene/christmasDress.ts';
 import { readOutside } from '../src/scene/outsideData.ts';
 import { overlaps } from '../src/world/collisions.ts';
@@ -51,10 +51,11 @@ test('a pin got is kept for good: in later seasons, and even when this version o
   const again = readPins(storage);
   assert.equal(again.got['christmas-snowman'], 1000);
   // A year later, with no event on, the album still shows it.
-  assert.deepEqual(albumPins(again, 'none', day(2027, 8, 1)).map(({ pin, got }) => [pin.id, got]), [['christmas-snowman', 1000]]);
+  // (The earned pins show too, as shadows until they are earned.)
+  assert.deepEqual(albumPins(again, 'none', day(2027, 8, 1)).map(({ pin, got }) => [pin.id, got]), [['christmas-snowman', 1000], [EASTER_PIN, undefined]]);
   // While it can still be found, the album shows an empty slot for it.
-  assert.deepEqual(albumPins(readPins(undefined), 'christmas', day(2026, 12, 3)).map(({ pin, got }) => [pin.id, got]), [['christmas-snowman', undefined]]);
-  assert.deepEqual(albumPins(readPins(undefined), 'none', day(2026, 8, 3)), []);
+  assert.deepEqual(albumPins(readPins(undefined), 'christmas', day(2026, 12, 3)).map(({ pin, got }) => [pin.id, got]), [['christmas-snowman', undefined], [EASTER_PIN, undefined]]);
+  assert.deepEqual(albumPins(readPins(undefined), 'none', day(2026, 8, 3)).map(({ pin }) => pin.id), [EASTER_PIN]);
   // A pin from some other version of the page stays stored.
   const other = memory({ [PINS_KEY]: JSON.stringify({ got: { 'future-pin': 5, bad: 'x' }, cover: { 'future-pin': { x: 0.5, y: 0.5, turn: 3 } } }) });
   const kept = new PinBook(other);
@@ -93,12 +94,27 @@ test('every pin has its picture (a small WebP), its texts in both languages, and
     assert.equal(file.subarray(8, 12).toString('ascii'), 'WEBP', `${pin.id}: a WebP`);
     assert.ok((await stat(new URL(`../public/${pin.image}`, import.meta.url))).size < 60_000, `${pin.id}: light`);
     for (const language of ['es', 'en'] as const) {
-      for (const part of ['name', 'from']) assert.ok(MESSAGES[language][`pins.${pin.id}.${part}` as MessageKey], `${pin.id}.${part} in ${language}`);
+      for (const part of ['name', 'from', ...(pin.kind === 'earned' ? ['hint'] : [])]) assert.ok(MESSAGES[language][`pins.${pin.id}.${part}` as MessageKey], `${pin.id}.${part} in ${language}`);
     }
+    // Earned pins are never on the map.
+    if (pin.kind === 'earned') continue;
     assert.ok(pin.at.x > data.bounds.minX + 1 && pin.at.x < data.bounds.maxX - 1 && pin.at.z > data.bounds.minZ + 1 && pin.at.z < data.bounds.maxZ - 1, `${pin.id}: on the map`);
     assert.equal(overlaps(pin.at, PIN_REACH * 0.6, data.boxes)?.name, undefined, `${pin.id}: nothing stands on it`);
     assert.ok(Math.abs(pin.at.x) > 4 || Math.abs(pin.at.z) > 4, `${pin.id}: outside the room`);
     assert.equal(pinReached(pin, pin.at.x + PIN_REACH * 0.9, pin.at.z), true);
     assert.equal(pinReached(pin, pin.at.x + PIN_REACH * 1.1, pin.at.z), false);
   }
+});
+
+test("the silver hoverboard's pin is earned, not found: never on the map, kept like the others", () => {
+  const pin = PINS.find((item) => item.id === EASTER_PIN)!;
+  assert.equal(pin.kind, 'earned');
+  for (const season of ['christmas', 'halloween', 'none'] as const) assert.ok(!pinsOnMap(readPins(undefined), season, day(2026, 12, 3)).some((item) => item.id === EASTER_PIN), season);
+  const storage = memory();
+  const book = new PinBook(storage);
+  assert.equal(book.collect(EASTER_PIN, 77), true);
+  assert.equal(book.collect(EASTER_PIN, 78), false, 'once');
+  book.place(EASTER_PIN, { x: 0.5, y: 0.4, turn: 4 });
+  assert.deepEqual(readPins(storage), { got: { [EASTER_PIN]: 77 }, cover: { [EASTER_PIN]: { x: 0.5, y: 0.4, turn: 4 } } });
+  assert.deepEqual(albumPins(readPins(storage), 'none', day(2027, 8, 1)).map(({ pin: item, got }) => [item.id, got]), [[EASTER_PIN, 77]]);
 });

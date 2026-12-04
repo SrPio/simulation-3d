@@ -100,6 +100,7 @@ export const EXPECTED_BYTES: Record<string, number> = {
   'models/boxing.glb': 155_000,
   'models/univalle.glb': 29_000,
   'models/experience.glb': 25_000,
+  'models/easter.glb': 162_000,
   'models/halloween.glb': 750_000,
   'models/christmas.glb': 795_000,
 };
@@ -160,6 +161,14 @@ export const experienceFile = 'models/experience.glb';
 /** The about-me plaza's years-of-experience pedestal (the cube over it is built by the viewer), read together with the outside. Failures count as room failures. */
 export function loadExperience(signal: AbortSignal, progress?: LoadProgress): Promise<GLTF> {
   return loadGlb(experienceFile, 'ROOM', signal, progress);
+}
+
+export const easterFile = 'models/easter.glb';
+
+/** The easter egg behind the room, its halves and the silver hoverboard inside it (placed and moved by the viewer, not
+ * merged into the outside). Failures count as room failures. */
+export function loadEaster(signal: AbortSignal, progress?: LoadProgress): Promise<GLTF> {
+  return loadGlb(easterFile, 'ROOM', signal, progress);
 }
 
 export const halloweenFile = 'models/halloween.glb';

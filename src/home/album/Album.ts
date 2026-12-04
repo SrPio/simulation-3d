@@ -1,6 +1,6 @@
 import './album.css';
 import { getLanguage, t, type MessageKey } from '../../core/i18n.ts';
-import { STAMPS, STAMP_SECTIONS, stampCount, type Stamp, type StampBook, type StampSection } from '../../core/stamps.ts';
+import { SLOTS_PER_PAGE, STAMPS, STAMP_SECTIONS, isSecretSection, stampCount, type Stamp, type StampBook, type StampSection } from '../../core/stamps.ts';
 import { PINS, albumPins, type PinBook, type PinPlace } from '../../core/pins.ts';
 import type { Season } from '../../core/christmas.ts';
 import { ACTION_ICONS, HEAD_OUTLINE } from '../../ui/silhouettes.ts';
@@ -23,8 +23,11 @@ export type AlbumHooks = {
   rustle?: () => void;
 };
 
-/** The album's faces in order: two per leaf, the cover first and the back cover last. */
-const FACES = ['cover', 'contents', ...STAMP_SECTIONS, 'pins', 'inside', 'back'] as const;
+/**
+ * The album's faces in order: two per leaf, the cover first and the back cover last (an even count: `endpaper` keeps
+ * it even since the fourth section came).
+ */
+const FACES = ['cover', 'contents', ...STAMP_SECTIONS, 'pins', 'endpaper', 'inside', 'back'] as const;
 type Face = (typeof FACES)[number];
 /** A page's width over its height (a magazine). */
 const PAGE_RATIO = 0.72;
@@ -377,10 +380,12 @@ class Album {
           return `<li><button type="button" data-go="${at}"><span>${t(`album.section.${section}` as MessageKey)}</span><i></i><small>${count.got}/${count.total}</small><b>${at}</b></button></li>`;
         }).join('')}${this.pinsLine()}</ol>
         <p class="album-intro">${t('album.intro')}</p>${number}`;
-    } else if (kind === 'world' || kind === 'games' || kind === 'secrets') {
-      page.innerHTML = this.sectionPage(kind, face) + number;
+    } else if ((STAMP_SECTIONS as readonly string[]).includes(kind)) {
+      page.innerHTML = this.sectionPage(kind as StampSection, face) + number;
     } else if (kind === 'pins') {
       page.innerHTML = this.pinsPage() + number;
+    } else if (kind === 'endpaper') {
+      page.innerHTML = `<div class="album-endpaper" aria-hidden="true">${head()}</div><p class="album-colophon">${t('album.endpaper')}</p>${number}`;
     } else if (kind === 'inside') {
       page.innerHTML = `<p class="album-colophon">${t('album.colophon')}</p>${number}`;
     } else {
@@ -406,13 +411,15 @@ class Album {
     }).join('')}</div>`;
   }
 
-  /** The season pins: the ones got with where and when, and the ones still to find this season as shadows. */
+  /** The pins: the ones got with where and when, and as shadows the ones still to find this season and the secret ones. */
   private pinsPage(): string {
     const list = albumPins(this.hooks.pins.state, this.hooks.season);
     const date = new Intl.DateTimeFormat(getLanguage() === 'es' ? 'es-CO' : 'en-US', { day: 'numeric', month: 'short', year: 'numeric' });
     const items = list.map(({ pin, got }) => {
       const from = t(`pins.${pin.id}.from` as MessageKey);
       const picture = `<img src="${pinImage(pin.image)}" alt="" draggable="false">`;
+      // Not got yet: a shadow. A season pin says which event hides it; an earned one only gives its vague clue.
+      if (!got && pin.kind === 'earned') return `<li class="album-pin is-locked" data-season-pin="${pin.id}"><span class="album-pin-face">${picture}</span><strong>${t('album.pinSecret')}</strong><small>${t(`pins.${pin.id}.hint` as MessageKey)}</small></li>`;
       if (!got) return `<li class="album-pin is-locked" data-season-pin="${pin.id}"><span class="album-pin-face">${picture}</span><strong>${from}</strong><small>${t('album.pinHidden')}</small></li>`;
       return `<li class="album-pin is-got" data-season-pin="${pin.id}"><span class="album-pin-face">${picture}</span><strong>${t(`pins.${pin.id}.name` as MessageKey)}</strong><small>${from} · ${date.format(got)}</small></li>`;
     }).join('');
@@ -432,14 +439,16 @@ class Album {
       const name = t(`stamps.${stamp.id}.name` as MessageKey);
       // The face is a button: hovering, focusing or tapping it shows how the sticker is got (`showTip`), and a press on
       // it never turns the page.
-      const face = (inner: string) => `<button type="button" class="album-stamp-face" data-tip="${stamp.id}" aria-label="${got || stamp.section !== 'secrets' ? name : t('album.secret')}">${inner}</button>`;
+      const face = (inner: string) => `<button type="button" class="album-stamp-face" data-tip="${stamp.id}" aria-label="${got || !isSecretSection(stamp.section) ? name : t('album.secret')}">${inner}</button>`;
       if (!got) {
         // Locked: a «?» and the clue (vague for the secrets).
         const hint = t(`stamps.${stamp.id}.hint` as MessageKey);
         return `<li class="album-stamp is-locked" data-stamp="${stamp.id}">${face('<span class="album-unknown">?</span>')}<small>${hint}</small></li>`;
       }
       return `<li class="album-stamp is-got" data-stamp="${stamp.id}">${face(art(stamp))}<strong>${name}</strong><small>${t('album.got', { date: date.format(got) })}</small></li>`;
-    }).join('');
+    }).join('')
+      // A section not full yet keeps its empty places, so its stickers are the same size as elsewhere.
+      + '<li class="album-stamp is-empty" aria-hidden="true"><span class="album-stamp-face"></span></li>'.repeat(Math.max(0, SLOTS_PER_PAGE - count.total));
     return `
       <header class="album-section">
         <span class="album-section-no">${String(STAMP_SECTIONS.indexOf(section) + 1).padStart(2, '0')}</span>
@@ -458,7 +467,7 @@ class Album {
     const stamp = STAMPS.find((entry) => entry.id === id);
     if (!stamp) return;
     const got = this.hooks.stamps.state[id];
-    const secret = !got && stamp.section === 'secrets';
+    const secret = !got && isSecretSection(stamp.section);
     this.tip.querySelector('.album-tip-title')!.textContent = secret ? t('album.secret') : t(`stamps.${id}.name` as MessageKey);
     this.tip.querySelector('.album-tip-text')!.textContent = t(`stamps.${id}.${secret ? 'hint' : 'how'}` as MessageKey);
     const note = this.tip.querySelector<HTMLElement>('.album-tip-note')!;

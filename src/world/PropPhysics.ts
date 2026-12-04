@@ -26,7 +26,7 @@ export type TargetHit = { target: number; distance: number; laptop: Thrown };
  * Something hit a loose piece (its index), a thrown laptop or pumpkin, a candy, a chick or a punching bag this hard (m/s
  * along the contact normal), for its sound.
  */
-export type Impact = { source: number | 'laptop' | 'pumpkin' | 'candy' | 'chick' | 'bag' | 'snowball' | 'gift' | 'baseball'; speed: number; position: Vec };
+export type Impact = { source: number | 'laptop' | 'pumpkin' | 'candy' | 'chick' | 'bag' | 'snowball' | 'gift' | 'baseball' | 'egg'; speed: number; position: Vec };
 /**
  * A punching bag: a cylinder (`radius`, `length`) hanging from a fixed hook at `pivot`, its middle `centre` below it.
  * It only swings like a pendulum round the hook: a ball joint holds it there and its spin about its own axis is taken away.
@@ -106,6 +106,23 @@ const GROUP = { world: 1, piece: 2, flap: 4, bag: 8, character: 16 } as const;
 export const CHICK = { radius: 0.16, centre: 0.16, low: 0.07, mass: 0.5 } as const;
 /** At most this many chicks at once: a new shower retires the oldest. */
 export const MAX_CHICKS = 30;
+/**
+ * The easter egg behind the room and the two halves it breaks into. Each is a self-righting body like a chick: balls
+ * ([radius, height of the middle over the mesh's base]) round its shape and its weight `low` over the base, below the
+ * lower ball's middle, so the egg rocks back upright when pushed and the bottom half lies like a bowl.
+ */
+export const EGG_PARTS = {
+  egg: { mass: 4, low: 0.2, spheres: [[0.27, 0.27], [0.2, 0.55]] },
+  bottom: { mass: 0.6, low: 0.15, spheres: [[0.27, 0.27]] },
+  top: { mass: 0.5, low: 0.62, spheres: [[0.2, 0.55]] },
+} as const;
+export type EggPartKind = keyof typeof EGG_PARTS;
+/** A blow moves the heavy egg this fraction of what it moves a loose piece: kicked, it rolls a little and rights itself. */
+export const EGG_KNOCK = 0.3;
+/** How fast the whole egg's spin about the vertical dies away (1/s). */
+const EGG_SPIN_DAMPING = 8;
+/** An egg part: its kind, its body and where its mesh's origin (the base) rests after a reset. */
+export type EggPart = { kind: EggPartKind; body: BodyType; rest: { position: Vec; quaternion: Quat } };
 /** At most this many thrown laptops at once: the next throw retires the oldest. */
 export const MAX_THROWN = 3;
 
@@ -134,7 +151,7 @@ export const STRIKE_SPEED = { min: 1.5, max: 9 };
 const STRIKE_LIFT = 0.35;
 
 type Settings = { material: string; sleepSpeed: number; angularDamping: number; linearDamping: number };
-const SETTINGS: Record<PieceGroup | 'laptop' | 'chick' | 'candy' | 'gift' | 'snowball' | 'baseball', Settings> = {
+const SETTINGS: Record<PieceGroup | 'laptop' | 'chick' | 'candy' | 'gift' | 'snowball' | 'baseball' | 'egg', Settings> = {
   // Generous sleep limits: a letter resting against another keeps a faint rocking that must still count as asleep.
   name: { material: 'letter', sleepSpeed: 0.2, angularDamping: 0.5, linearDamping: 0.1 },
   tag: { material: 'letter', sleepSpeed: 0.2, angularDamping: 0.5, linearDamping: 0.1 },
@@ -155,6 +172,7 @@ const SETTINGS: Record<PieceGroup | 'laptop' | 'chick' | 'candy' | 'gift' | 'sno
   baseball: { material: 'baseball', sleepSpeed: 0.12, angularDamping: 0.9, linearDamping: 0.25 },
   laptop: { material: 'laptop', sleepSpeed: 0.15, angularDamping: 0.3, linearDamping: 0.05 },
   chick: { material: 'chick', sleepSpeed: 0.12, angularDamping: 0.9, linearDamping: 0.2 },
+  egg: { material: 'egg', sleepSpeed: 0.1, angularDamping: 0.7, linearDamping: 0.25 },
   candy: { material: 'candy', sleepSpeed: 0.1, angularDamping: 0.6, linearDamping: 0.15 },
 };
 /** A heavy bag swings a few times and settles: damped enough to stop within seconds, asleep once nearly still. */
@@ -173,6 +191,8 @@ const CONTACTS: [string, string, number, number][] = [
   ['rubber', 'ground', 0.9, 0.05], ['rubber', 'rubber', 0.9, 0.05], ['rubber', 'brick', 0.8, 0.05],
   // Chicks bounce a little off the ground and off each other.
   ['chick', 'ground', 0.6, 0.35], ['chick', 'chick', 0.4, 0.3],
+  // The egg grips the ground and hardly bounces: it rocks.
+  ['egg', 'ground', 0.7, 0.1],
   // A bag is soft: what hits it hardly bounces.
   ['bag', 'bag', 0.5, 0.05], ['bag', 'laptop', 0.5, 0.05], ['bag', 'chick', 0.5, 0.1],
   // Halloween: pumpkins grip the ground; candies skitter and bounce a little.
@@ -199,6 +219,10 @@ export class PropPhysics {
   /** Chicks in the world, oldest first, and the ones taken out (past MAX_CHICKS) for the viewer to shrink away; it empties the list. */
   readonly chicks: BodyType[] = [];
   readonly retiredChicks: BodyType[] = [];
+  /** The easter egg (until it breaks) and, after, its two halves. */
+  readonly eggParts: EggPart[] = [];
+  /** Called once per kick that reaches the egg, with where the foot touched it. */
+  onEggKick?: (point: Vec) => void;
   /** Halloween: pumpkins in the air, where the burst ones broke (the viewer empties the list), and their candies. */
   readonly pumpkins: ThrownPumpkin[] = [];
   readonly smashed: Smash[] = [];
@@ -272,7 +296,7 @@ export class PropPhysics {
     this.world.broadphase = new SAPBroadphase(this.world);
     // More solver passes: thin pieces resting on an edge and stacked bricks settle and sleep instead of rocking forever.
     (this.world.solver as unknown as { iterations: number }).iterations = 20;
-    for (const name of ['ground', 'letter', 'brick', 'pin', 'ball', 'laptop', 'chick', 'bag', 'pumpkin', 'candy', 'rubber', 'snow', 'gift', 'baseball']) this.materials.set(name, new Material(name));
+    for (const name of ['ground', 'letter', 'brick', 'pin', 'ball', 'laptop', 'chick', 'bag', 'pumpkin', 'candy', 'rubber', 'snow', 'gift', 'baseball', 'egg']) this.materials.set(name, new Material(name));
     this.world.defaultContactMaterial.friction = 0.4;
     this.world.defaultContactMaterial.restitution = 0.1;
     for (const [a, b, friction, restitution] of CONTACTS) {
@@ -665,6 +689,7 @@ export class PropPhysics {
       this.bursts.length = 0;
       this.crumbles.length = 0;
       for (const [index, body] of this.bags.entries()) this.hang(body, this.bagRest[index]);
+      for (const part of this.eggParts) this.placeEggPart(part, part.rest);
       this.retiredChicks.length = 0;
       // The character is put back too: its pusher jumps there on the next step instead of sweeping across the pieces
       // just put back (at the speed of that jump it would fling them away).
@@ -736,15 +761,16 @@ export class PropPhysics {
    * the floor: every piece and thrown laptop in front of the character within STRIKE_RADIUS of the blow gets knocked away, faster the stronger the blow (`power` 0…1) and the closer
    * it is. The push acts at the struck point, so pieces also spin. Returns how many bodies were hit.
    */
-  strike(from: { x: number; z: number }, point: Vec, direction: { x: number; z: number }, power: number): number {
+  strike(from: { x: number; z: number }, point: Vec, direction: { x: number; z: number }, power: number, kick = false): number {
     const { Vec3 } = this.cannon;
     const length = Math.hypot(direction.x, direction.z) || 1;
     const along = { x: direction.x / length, z: direction.z / length };
     const speed = STRIKE_SPEED.min + (STRIKE_SPEED.max - STRIKE_SPEED.min) * Math.min(Math.max(power, 0), 1);
     const bagSpeed = BAG_STRIKE.min + (BAG_STRIKE.max - BAG_STRIKE.min) * Math.min(Math.max(power, 0), 1);
     let hits = 0;
+    let kicked: Vec | undefined;
     for (const body of [...this.bodies.filter((_, index) => !this.crumbledSet.has(index)), ...this.laptops.flatMap((laptop) => [laptop.base, laptop.lid]), ...this.chicks, ...this.candies,
-      ...this.gifts.map((gift) => gift.body), ...this.bags]) {
+      ...this.gifts.map((gift) => gift.body), ...this.bags, ...this.eggParts.map((part) => part.body)]) {
       // Only what is in front of the character: a fist or foot can reach past a piece it is pressed against.
       if ((body.position.x - from.x) * along.x + (body.position.z - from.z) * along.z <= 0) continue;
       // Distance to the body's bounds, not its centre: a kick at hip height reaches the top of a short letter.
@@ -762,7 +788,9 @@ export class PropPhysics {
         hits++;
         continue;
       }
-      const change = speed * (1 - 0.5 * distance / STRIKE_RADIUS);
+      const egg = this.eggParts.find((part) => part.body === body);
+      const change = speed * (1 - 0.5 * distance / STRIKE_RADIUS) * (egg?.kind === 'egg' ? EGG_KNOCK : 1);
+      if (egg?.kind === 'egg' && kick) kicked = { x: touch.x, y: touch.y, z: touch.z };
       body.wakeUp();
       // Pushed where the blow touches it, so it also spins.
       body.applyImpulse(new Vec3(along.x * change * body.mass, change * STRIKE_LIFT * body.mass, along.z * change * body.mass), touch.vsub(body.position));
@@ -771,6 +799,7 @@ export class PropPhysics {
     }
     if (hits) this.idle = false;
     this.breakJoints();
+    if (kicked) this.onEggKick?.(kicked);
     return hits;
   }
 
@@ -798,6 +827,62 @@ export class PropPhysics {
     this.chicks.push(body);
     this.idle = false;
     return body;
+  }
+
+  /**
+   * The easter egg or one of its halves, its mesh's origin (the base) at `pose` and resting at `rest` after a reset,
+   * optionally flying off with a velocity and a spin (the halves when it breaks).
+   */
+  addEggPart(kind: EggPartKind, pose: { position: Vec; quaternion: Quat }, velocity?: Vec, spin?: Vec, rest = pose): EggPart {
+    const { Body, Sphere, Vec3 } = this.cannon;
+    const spec = EGG_PARTS[kind];
+    const body = new Body({ mass: spec.mass, material: this.materials.get('egg') });
+    for (const [radius, height] of spec.spheres) body.addShape(new Sphere(radius), new Vec3(0, height - spec.low, 0));
+    body.collisionFilterGroup = GROUP.piece;
+    this.configure(body, SETTINGS.egg);
+    body.addEventListener('collide', (event: CollideEvent) => this.report('egg', body, event));
+    const copy = (p: { position: Vec; quaternion: Quat }) => ({
+      position: { x: p.position.x, y: p.position.y, z: p.position.z }, quaternion: { x: p.quaternion.x, y: p.quaternion.y, z: p.quaternion.z, w: p.quaternion.w },
+    });
+    const part: EggPart = { kind, body, rest: copy(rest) };
+    this.placeEggPart(part, copy(pose));
+    if (velocity || spin) {
+      body.wakeUp();
+      if (velocity) body.velocity.set(velocity.x, velocity.y, velocity.z);
+      if (spin) body.angularVelocity.set(spin.x, spin.y, spin.z);
+      this.idle = false;
+    }
+    this.world.addBody(body);
+    this.eggParts.push(part);
+    return part;
+  }
+
+  /** Takes an egg part out of the world (the egg when it breaks). */
+  removeEggPart(part: EggPart): void {
+    const index = this.eggParts.indexOf(part);
+    if (index < 0) return;
+    this.eggParts.splice(index, 1);
+    this.world.removeBody(part.body);
+  }
+
+  /** Where an egg part's mesh stands now: its base (the body's centre of mass sits `low` above it, in its own axes). */
+  eggPose(part: EggPart): { position: Vec; quaternion: Quat } {
+    const { Vec3 } = this.cannon;
+    const { position: p, quaternion: q } = part.body;
+    const down = q.vmult(new Vec3(0, -EGG_PARTS[part.kind].low, 0));
+    return { position: { x: p.x + down.x, y: p.y + down.y, z: p.z + down.z }, quaternion: { x: q.x, y: q.y, z: q.z, w: q.w } };
+  }
+
+  private placeEggPart(part: EggPart, pose: { position: Vec; quaternion: Quat }): void {
+    const { Quaternion, Vec3 } = this.cannon;
+    const q = new Quaternion(pose.quaternion.x, pose.quaternion.y, pose.quaternion.z, pose.quaternion.w);
+    const up = q.vmult(new Vec3(0, EGG_PARTS[part.kind].low, 0));
+    part.body.position.set(pose.position.x + up.x, pose.position.y + up.y, pose.position.z + up.z);
+    part.body.quaternion.copy(q);
+    part.body.velocity.setZero();
+    part.body.angularVelocity.setZero();
+    part.body.aabbNeedsUpdate = true;
+    part.body.sleep();
   }
 
   /**
@@ -1043,14 +1128,15 @@ export class PropPhysics {
       || this.snowballs.length > 0 || this.loose.size > 0
       || this.baseballs.some((ball) => ball.body.sleepState !== asleep)
       || this.gifts.some((gift) => gift.body.sleepState !== asleep)
-      || this.bags.some((bag) => bag.sleepState !== asleep);
+      || this.bags.some((bag) => bag.sleepState !== asleep)
+      || this.eggParts.some((part) => part.body.sleepState !== asleep);
   }
 
   private near(pusher: Pusher): boolean {
     const close = (body: BodyType) => Math.abs(body.position.x - pusher.x) < WAKE_DISTANCE && Math.abs(body.position.z - pusher.z) < WAKE_DISTANCE
       && Math.hypot(body.position.x - pusher.x, body.position.z - pusher.z) < WAKE_DISTANCE;
     return this.bodies.some(close) || this.laptops.some((laptop) => close(laptop.base)) || this.chicks.some(close) || this.candies.some(close) || this.bags.some(close)
-      || this.gifts.some((gift) => close(gift.body));
+      || this.gifts.some((gift) => close(gift.body)) || this.eggParts.some((part) => close(part.body));
   }
 
   /**
@@ -1064,7 +1150,8 @@ export class PropPhysics {
     // The character only wakes what it walks into: standing still next to a piece lets it sleep.
     if (pusher && !this.idle && Math.hypot(pusher.x - this.pusher.position.x, pusher.z - this.pusher.position.z) > 0.002) movers.push({ x: pusher.x, z: pusher.z, reach: 0.8 });
     const moving = [...this.bodies, ...this.laptops.flatMap((laptop) => [laptop.base, laptop.lid]), ...this.pumpkins.map((pumpkin) => pumpkin.body),
-      ...this.snowballs.map((ball) => ball.body), ...this.chicks, ...this.candies, ...this.gifts.map((gift) => gift.body), ...this.bags];
+      ...this.snowballs.map((ball) => ball.body), ...this.chicks, ...this.candies, ...this.gifts.map((gift) => gift.body), ...this.bags,
+      ...this.eggParts.map((part) => part.body)];
     for (const body of moving) {
       if (body.sleepState === asleep) continue;
       const speed = body.velocity.length();
@@ -1086,7 +1173,7 @@ export class PropPhysics {
         leg.wakeUp();
       }
     }
-    for (const body of [...this.bodies, ...this.chicks, ...this.candies, ...this.gifts.map((gift) => gift.body), ...this.bags]) {
+    for (const body of [...this.bodies, ...this.chicks, ...this.candies, ...this.gifts.map((gift) => gift.body), ...this.bags, ...this.eggParts.map((part) => part.body)]) {
       if (body.sleepState !== asleep) continue;
       for (const mover of movers) {
         if (Math.abs(body.position.x - mover.x) < mover.reach && Math.abs(body.position.z - mover.z) < mover.reach) {
@@ -1176,6 +1263,12 @@ export class PropPhysics {
       if (body.position.y < this.groundY - 2 || Math.hypot(body.position.x - rest.position.x, body.position.z - rest.position.z) > STRAY_DISTANCE) this.place(body, rest);
     }
     for (const laptop of [...this.laptops]) if (laptop.base.position.y < this.groundY - 2) this.retire(laptop);
+    for (const part of this.eggParts) {
+      // The whole egg hardly spins about the upright: its cracks (painted towards the camera) stay in view.
+      if (part.kind === 'egg') part.body.angularVelocity.y *= Math.exp(-EGG_SPIN_DAMPING * delta);
+      const p = part.body.position;
+      if (p.y < this.groundY - 2 || Math.hypot(p.x - part.rest.position.x, p.z - part.rest.position.z) > STRAY_DISTANCE) this.placeEggPart(part, part.rest);
+    }
     for (const ball of [...this.baseballs]) if (ball.body.position.y < this.groundY - 2) this.takeBaseball(ball, true);
     for (const chick of [...this.chicks]) {
       if (chick.position.y > this.groundY - 2) continue;

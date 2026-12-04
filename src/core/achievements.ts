@@ -54,10 +54,12 @@ export const RULES: Record<string, (state: Snapshot, progress: AchievementProgre
   konami: (s) => count(s.konami) >= 1,
   heavyweight: (s) => bagSwing(s.bags) >= GOALS.bagSwing && count(s.strikePower) >= GOALS.strikePower,
   liftoff: (s) => count(s.chairJumps) >= 1,
-  // Christmas: every snowman destroyed unlocks the snow hoverboard (data-board leaves 'locked').
-  hoverboard: (s) => s.board !== undefined && s.board !== 'locked',
+  // Christmas: every snowman destroyed unlocks the snow hoverboard (only that board: the silver one has its own sticker).
+  hoverboard: (s) => s.boardSnow === 'unlocked',
   splinters: (s) => count(s.broken) >= 1,
   festive: (s) => s.halloween === 'on' || s.christmas === 'on',
+  // The easter egg behind the room, kicked until it broke (data-easter, on this visit or an earlier one).
+  'easter-egg': (s) => s.easter === 'hatched',
 };
 
 /** Remember what adds up over time; true when the progress changed (to be stored). */

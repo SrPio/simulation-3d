@@ -39,13 +39,13 @@ test('each achievement shows in the page state', () => {
     ['konami', { konami: '1' }],
     ['heavyweight', { bags: 'js:31,ts:2', strikePower: '1.00' }],
     ['liftoff', { chairJumps: '1' }],
-    ['hoverboard', { board: 'ready' }],
+    ['hoverboard', { boardSnow: 'unlocked' }],
     ['splinters', { broken: '2' }],
     ['festive', { christmas: 'on' }],
   ];
   for (const [id, change] of cases) assert.deepEqual(earned({ ...idle, ...change }, { signs: [] }, {}), [id], id);
   // Close but not quite.
-  for (const change of [{ lap: 'running' }, { pins: '9' }, { bags: 'js:31', strikePower: '0.40' }, { bags: 'js:8', strikePower: '1.00' }, { mgScore: '999' }, { elevation: '0.30' }, { board: 'locked' }]) {
+  for (const change of [{ lap: 'running' }, { pins: '9' }, { bags: 'js:31', strikePower: '0.40' }, { bags: 'js:8', strikePower: '1.00' }, { mgScore: '999' }, { elevation: '0.30' }, { board: 'ready', boardSnow: 'locked', boardSilver: 'unlocked' }]) {
     assert.deepEqual(earned({ ...idle, ...change }, { signs: [] }, {}), [], JSON.stringify(change));
   }
 });

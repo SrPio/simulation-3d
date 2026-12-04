@@ -3,23 +3,35 @@
  * on and its edition: the Christmas of 2026, say). Walked over, it is picked up and kept for good in the sticker
  * album, where it can be stuck on the cover; once the event is over it can no longer be found, but a pin already got
  * is never taken away (even if a later version of the page drops it from PINS, its record stays in storage).
+ * Earned pins are not on the map: they are given for doing something (the silver hoverboard's, for breaking the easter
+ * egg), at any time of the year, and the album shows them as shadows with a vague clue until then.
  * The pictures are made by scripts/season_pins.ts (public/pins/<id>.webp).
  */
 import type { Season } from './christmas.ts';
 import { seasonId } from './hoverboard.ts';
 
-export type Pin = {
+type PinBase = {
   id: string;
-  /** The season whose dress-up shows it, and the edition of that season it belongs to (see pinEdition). */
-  season: Exclude<Season, 'none'>;
-  edition: string;
   /** Its picture under public/ and that picture's width over its height. */
   image: string;
   aspect: number;
+};
+
+/** A pin lying on the map while its season's event lasts. */
+export type SeasonPin = PinBase & {
+  kind: 'season';
+  /** The season whose dress-up shows it, and the edition of that season it belongs to (see pinEdition). */
+  season: Exclude<Season, 'none'>;
+  edition: string;
   /** Where it stands on the outside ground (three.js x, z) and its height there (m). */
   at: { x: number; z: number };
   height: number;
 };
+
+/** A pin given for doing something, at any time of the year; its clue in the album is `pins.<id>.hint`. */
+export type EarnedPin = PinBase & { kind: 'earned' };
+
+export type Pin = SeasonPin | EarnedPin;
 
 /**
  * Every pin there has been, oldest first. Its name and where it came from are the messages `pins.<id>.name` and
@@ -27,8 +39,13 @@ export type Pin = {
  */
 export const PINS: readonly Pin[] = [
   // The snowman in the cap, Christmas 2026: past the giant tree, between it and the forest.
-  { id: 'christmas-snowman', season: 'christmas', edition: '2026', image: 'pins/christmas-snowman.webp', aspect: 396 / 480, at: { x: 41.2, z: 1.4 }, height: 0.8 },
+  { id: 'christmas-snowman', kind: 'season', season: 'christmas', edition: '2026', image: 'pins/christmas-snowman.webp', aspect: 396 / 480, at: { x: 41.2, z: 1.4 }, height: 0.8 },
+  // The silver hoverboard, given when the easter egg behind the room breaks.
+  { id: 'easter-hoverboard', kind: 'earned', image: 'pins/easter-hoverboard.webp', aspect: 358 / 480 },
 ];
+
+/** The pin the easter egg gives when it breaks. */
+export const EASTER_PIN = 'easter-hoverboard';
 
 /** The edition of a season a date belongs to: the year of the December a Christmas began in, or the year otherwise. */
 export function pinEdition(season: Season, date: Date = new Date()): string {
@@ -78,22 +95,25 @@ function save(storage: Pick<Storage, 'setItem'> | undefined, state: PinState): v
   }
 }
 
-/** The pins to lay on the map now: those of this season's edition not got yet. */
-export function pinsOnMap(state: PinState, season: Season, date: Date = new Date()): Pin[] {
+/** The pins to lay on the map now: those of this season's edition not got yet (earned pins are never on the map). */
+export function pinsOnMap(state: PinState, season: Season, date: Date = new Date()): SeasonPin[] {
   if (season === 'none') return [];
   const edition = pinEdition(season, date);
-  return PINS.filter((pin) => pin.season === season && pin.edition === edition && !state.got[pin.id]);
+  return PINS.filter((pin): pin is SeasonPin => pin.kind === 'season' && pin.season === season && pin.edition === edition && !state.got[pin.id]);
 }
 
-/** The pins the album shows: every known pin got, and the ones that can still be found now (as empty slots). */
+/**
+ * The pins the album shows: every known pin got, the ones that can still be found now and the earned ones not got yet
+ * (both as shadows).
+ */
 export function albumPins(state: PinState, season: Season, date: Date = new Date()): { pin: Pin; got?: number }[] {
   const open = new Set(pinsOnMap(state, season, date).map((pin) => pin.id));
-  return PINS.filter((pin) => state.got[pin.id] || open.has(pin.id)).map((pin) => ({ pin, got: state.got[pin.id] }));
+  return PINS.filter((pin) => state.got[pin.id] || open.has(pin.id) || pin.kind === 'earned').map((pin) => ({ pin, got: state.got[pin.id] }));
 }
 
 /** Whether a point (x, z) is close enough to a pin to pick it up. */
 export const PIN_REACH = 0.85;
-export function pinReached(pin: Pin, x: number, z: number): boolean {
+export function pinReached(pin: SeasonPin, x: number, z: number): boolean {
   return Math.hypot(x - pin.at.x, z - pin.at.z) <= PIN_REACH;
 }
 
