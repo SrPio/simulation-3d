@@ -271,7 +271,7 @@ test('a jump while running keeps going and runs on; J and K punch and kick, held
   assert.deepEqual(errors, []);
 });
 
-test('near a seat a speech bubble shows the key to sit down; it leaves when the character sits', async (t) => {
+test('near a seat a speech bubble shows the key to sit down; seated it shows the laptop key instead', async (t) => {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, ...spanish });
   t.after(() => page.close());
   await ready(page);
@@ -290,8 +290,11 @@ test('near a seat a speech bubble shows the key to sit down; it leaves when the 
   await page.screenshot({ path: shot('home-bubble.png') });
   await page.keyboard.press('KeyE');
   await expect(host(page)).toHaveAttribute('data-bubble', 'hidden');
-  await expect(bubble).toBeHidden();
   await expect(host(page)).toHaveAttribute('data-interaction', 'seated', { timeout: 8000 });
+  await expect(host(page)).toHaveAttribute('data-bubble', 'shown-laptop');
+  await expect(bubble).toContainText('Sacar portátil');
+  await expect(page.locator('.seat-bubble-key')).toHaveText('L');
+  await page.screenshot({ path: shot('home-bubble-laptop.png') });
 });
 
 test('sitting with the laptop closed shows a hint; L opens the DevOS desktop over a paused world and Escape shuts it and closes the laptop', async (t) => {

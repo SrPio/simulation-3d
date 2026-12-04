@@ -241,6 +241,8 @@ const THROWN_SHADOWS = 3;
 const SHRINK_TIME = 0.3;
 /** Head height for the seat bubble's tail, above the character's feet. */
 const BUBBLE_HEIGHT = 2.45;
+/** Seated, the bubble's tail sits this far above the head bone (it follows the head down onto the seat). */
+const SEATED_BUBBLE_LIFT = 0.55;
 /** A released strike plays its blow up to this much faster at full power: a charged hit is also a snappier one. */
 const STRIKE_SNAP = 0.7;
 /** Feet around the character's centre that press a floor key. */
@@ -327,6 +329,9 @@ export class CharacterViewer {
   /** Blob shadows of things that never move (the character's, the signs', the lamppost's), before the pieces' ones. */
   private staticShadows = 0;
   private bubble?: SeatBubble;
+  /** The rig's head bone, for the seated bubble (found on first use). */
+  private headBone?: Object3D;
+  private readonly bubblePoint = new Vector3();
   /** What the character exclaims near the bust, the Colombian corner, the Univalle logo or the experience cube, and where those stand. */
   private shout?: ShoutBurst;
   private shoutSpots: ShoutSpot[] = [];
@@ -702,6 +707,7 @@ export class CharacterViewer {
       }
       this.assetRoots = scenes;
       this.model = gltf.scene;
+      this.headBone = undefined;
       if (roomGltf) {
         // The circuit is read as part of the outside: its pieces, decor, floors and zones join the outside's.
         for (const extra of extras) if (outsideGltf && extra) outsideGltf.scene.add(extra.scene as Object3D);
@@ -3529,18 +3535,29 @@ export class CharacterViewer {
     this.host.dataset.letters = String(fallen);
   }
 
-  /** The speech bubble over the head while a seat is in reach (free movement only), placed on the screen each frame. */
+  /**
+   * The speech bubble over the head: while a seat is in reach (free movement only) it offers sitting down; seated with
+   * the laptop put away (not on the office chair, which has none) it offers taking the laptop out. Placed on the
+   * screen each frame, over the head bone while seated.
+   */
   private updateBubble(): void {
     if (!this.bubble || !this.model || !this.renderer) return;
-    const visible = this.nearSeat && !this.throwing && !this.strike && this.interaction?.phase === 'free' && this.isLocomotion(this.activeClip);
-    if (!visible) {
+    const interaction = this.interaction;
+    const near = this.nearSeat && !this.throwing && !this.strike && interaction?.phase === 'free' && this.isLocomotion(this.activeClip);
+    const seated = !near && interaction?.phase === 'seated' && interaction.state.stage === 'seated' && !!interaction.seat && interaction.seat.seat !== 'office';
+    if (!near && !seated) {
       this.bubble.update(false);
       return;
     }
-    const point = this.model.position.clone().setY(this.model.position.y + BUBBLE_HEIGHT).project(this.view);
+    const point = this.model.position.clone().setY(this.model.position.y + BUBBLE_HEIGHT);
+    if (seated) {
+      this.headBone ??= this.model.getObjectByName('head') ?? undefined;
+      if (this.headBone) point.setY(this.headBone.getWorldPosition(this.bubblePoint).y + SEATED_BUBBLE_LIFT);
+    }
+    point.project(this.view);
     const width = this.host.clientWidth;
     const height = this.host.clientHeight;
-    this.bubble.update(true, (point.x + 1) / 2 * width, (1 - point.y) / 2 * height);
+    this.bubble.update(true, (point.x + 1) / 2 * width, (1 - point.y) / 2 * height, seated ? 'laptop' : 'sit');
   }
 
   /**
