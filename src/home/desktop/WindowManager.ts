@@ -1,4 +1,5 @@
 import type { MessageKey } from '../../core/i18n.ts';
+import { capturePointer } from './cursorMotion.ts';
 
 /**
  * What a running program hands back from `render`: what to undo on close, and (for a game) the keys and gamepad
@@ -190,7 +191,7 @@ export class WindowManager {
     if ((event.target as Element).closest('button') || element.classList.contains('is-maximized') || event.pointerType === 'touch') return;
     const box = element.getBoundingClientRect();
     this.drag = { id, pointer: event.pointerId, dx: event.clientX - box.left, dy: event.clientY - box.top };
-    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    capturePointer(event.currentTarget as HTMLElement, event.pointerId);
   }
 
   private moveDrag(event: PointerEvent, element: HTMLElement): void {

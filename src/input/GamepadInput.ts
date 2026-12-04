@@ -127,6 +127,13 @@ export class GamepadInput {
   onMenu?: () => void;
   /** Every button going down, first: true takes it (the loading screen's START), so it does nothing else. */
   onButton?: (button: PadButton) => boolean;
+  /** Every button coming back up, first: true takes it (the desktop's cursor lets go of a click or drag). */
+  onButtonUp?: (button: PadButton) => boolean;
+  /**
+   * The sticks every frame, first: true takes them (the desktop's cursor and scrolling), so the world gets neither
+   * walking nor Canela's stick; `dt` is seconds since the last frame.
+   */
+  onFrame?: (state: PadState, dt: number) => boolean;
   /** ✕/A opens a sign instead of jumping while this says so. */
   inZone: () => boolean = () => false;
   private readonly input: () => KeyboardInput | undefined;
@@ -153,6 +160,8 @@ export class GamepadInput {
 
   /** The right stick is held down (for Canela), so one push is one command. */
   private dogHeld = false;
+  /** When the last frame was read (ms), for the cursor's speed. */
+  private lastPoll = 0;
 
   poll(): void {
     const input = this.input();
@@ -163,6 +172,9 @@ export class GamepadInput {
     }
     const kind = padKind(raw.id);
     const state = readPad(raw);
+    const now = performance.now();
+    const dt = this.lastPoll ? Math.min(0.1, (now - this.lastPoll) / 1000) : 0;
+    this.lastPoll = now;
     const previous = this.previous;
     this.previous = state.buttons;
     if (!previous) return;
@@ -185,11 +197,18 @@ export class GamepadInput {
           } else if (action?.press) input.press(action.press);
         }
       } else if (up) {
+        this.onButtonUp?.(name);
         const hold = PAD_ACTIONS[name]?.hold;
         if (hold && this.held.delete(hold)) input.release(hold);
       }
     }
     const { buttons, left } = state;
+    if (this.onFrame?.(state, dt)) {
+      input.setAnalog('gamepad', undefined);
+      this.dogHeld = state.right.y > DOG_STICK.off;
+      if (used || left.x || left.y || state.right.x || state.right.y) this.onUse?.(kind);
+      return;
+    }
     // The right stick pushed down: Canela sits or follows.
     const stick = dogStick(state.right.y, this.dogHeld);
     this.dogHeld = stick.held;

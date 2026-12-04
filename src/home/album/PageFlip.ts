@@ -1,4 +1,5 @@
 import { CURL, ease, edgeAt, relativeAngles, stripAngles, stripShade } from './pageCurl.ts';
+import { capturePointer } from '../desktop/cursorMotion.ts';
 
 /** Two pages side by side (a magazine opened flat), or one page at a time on a narrow screen. */
 export type FlipMode = 'spread' | 'single';
@@ -336,7 +337,7 @@ export class PageFlip {
         return;
       }
       press.dragging = true;
-      this.element.setPointerCapture(event.pointerId);
+      capturePointer(this.element, event.pointerId);
     }
     const turn = this.turn;
     if (!turn) return;

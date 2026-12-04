@@ -65,7 +65,7 @@
   display: flex; flex-direction: column; align-items: center; gap: 6px; width: 96px; padding: 8px 4px; border: 1px solid transparent;
   border-radius: 10px; background: transparent; color: inherit; text-align: center;
 }
-.desk-icon:hover { background: #ffffff12; border-color: #ffffff1c; }
+.desk-icon:is(:hover, [data-pad-hover]) { background: #ffffff12; border-color: #ffffff1c; }
 .desk-icon:focus-visible, .desk-menu-app:focus-visible { outline: 2px solid var(--desk-accent); outline-offset: 1px; background: #ffffff18; }
 .desk-icon-art svg { width: 54px; height: 54px; display: block; filter: drop-shadow(0 3px 4px #0008); }
 .desk-icon-name { font-size: 0.86rem; line-height: 1.15; text-shadow: 0 1px 3px #000c; }
@@ -93,7 +93,7 @@
   font: inherit; font-weight: 600; cursor: pointer;
 }
 .desk-dog-button.is-main { background: var(--desk-accent-strong); border-color: transparent; color: #fff; }
-.desk-dog-button:hover { filter: brightness(1.12); }
+.desk-dog-button:is(:hover, [data-pad-hover]) { filter: brightness(1.12); }
 .desk-dog-button:focus-visible { outline: 2px solid var(--desk-accent); outline-offset: 2px; }
 /* With Canela about: what can be done with her, as illustrated tiles (like the chair downhill's instructions). */
 .desk-dog.is-guide { justify-content: safe center; container-type: inline-size; }
@@ -171,8 +171,8 @@
 .desk-title { flex: 1; margin: 0; font-size: 0.92rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .desk-window-button { width: 40px; height: 32px; border: 0; border-radius: 8px; background: transparent; color: var(--desk-muted); display: grid; place-items: center; }
 .desk-window-button svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
-.desk-window-button:hover { background: #ffffff16; color: var(--desk-text); }
-.desk-window-button.is-close:hover { background: #d93a4a; color: #fff; }
+.desk-window-button:is(:hover, [data-pad-hover]) { background: #ffffff16; color: var(--desk-text); }
+.desk-window-button.is-close:is(:hover, [data-pad-hover]) { background: #d93a4a; color: #fff; }
 .desk-window-button:focus-visible { outline: 2px solid var(--desk-accent); outline-offset: -2px; }
 .desk-window-body { flex: 1; min-height: 0; overflow: auto; padding: 16px; }
 
@@ -183,7 +183,7 @@
   position: relative; display: flex; align-items: center; gap: 14px; width: 100%; min-height: 96px; padding: 12px;
   border: 1px solid var(--desk-line); border-radius: 12px; background: #ffffff08; color: inherit; text-align: left;
 }
-button.desk-game:hover { background: #ffffff12; border-color: color-mix(in srgb, var(--desk-accent) 40%, transparent); }
+button.desk-game:is(:hover, [data-pad-hover]) { background: #ffffff12; border-color: color-mix(in srgb, var(--desk-accent) 40%, transparent); }
 button.desk-game:focus-visible { outline: 2px solid var(--desk-accent); outline-offset: 2px; }
 .desk-game.is-placeholder { border-style: dashed; opacity: 0.6; }
 .desk-game.is-nudged { animation: desk-nudge 0.35s ease; }
@@ -218,7 +218,7 @@ button.desk-game:focus-visible { outline: 2px solid var(--desk-accent); outline-
 .desk-menu-label { margin: 12px 0 6px; color: var(--desk-muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; }
 .desk-menu-apps { list-style: none; margin: 0 0 10px; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
 .desk-menu-app { width: 100%; }
-.desk-menu-app:hover { background: #ffffff12; }
+.desk-menu-app:is(:hover, [data-pad-hover]) { background: #ffffff12; }
 .desk-menu-app .desk-icon-art svg { width: 40px; height: 40px; }
 .desk-menu-app .desk-icon-name { text-shadow: none; font-size: 0.8rem; }
 
@@ -232,13 +232,13 @@ button.desk-game:focus-visible { outline: 2px solid var(--desk-accent); outline-
   border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--desk-text);
 }
 .desk-start { background: var(--desk-accent-strong); }
-.desk-start:hover, .desk-start[aria-expanded='true'] { filter: brightness(1.15); }
+.desk-start:is(:hover, [data-pad-hover]), .desk-start[aria-expanded='true'] { filter: brightness(1.15); }
 .desk-tasks { flex: 1; min-width: 0; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
 .desk-task { max-width: 180px; background: #ffffff0a; }
 .desk-task > span:first-child svg { width: 24px; height: 24px; display: block; }
 .desk-task > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 0.86rem; }
 .desk-task[aria-pressed='true'] { background: #ffffff1c; border-bottom: 2px solid var(--desk-accent); }
-.desk-task:hover, .desk-power:hover { background: #ffffff16; }
+.desk-task:is(:hover, [data-pad-hover]), .desk-power:is(:hover, [data-pad-hover]) { background: #ffffff16; }
 .desk-power svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .desk-power.is-wide { width: 100%; justify-content: flex-start; background: #ffffff0a; }
 .desk-clock { display: flex; flex-direction: column; align-items: flex-end; padding: 0 8px; line-height: 1.15; font-size: 0.86rem; white-space: nowrap; }

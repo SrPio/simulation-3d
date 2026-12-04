@@ -368,6 +368,8 @@ gamepad.inZone = () => (host.dataset.sign ?? 'none') !== 'none';
 gamepad.onMenu = () => setMenu(tools.hidden !== false);
 gamepad.onUse = (kind) => setInputMode('gamepad', kind);
 // On the loading screen ✕/A or Start presses START.
+gamepad.onButtonUp = (button) => desktop.padUp(button);
+gamepad.onFrame = (state, dt) => desktop.padFrame(state, dt);
 gamepad.onButton = (button) => {
   if (desktop.pad(button)) return true;
   if (start.current !== 'ready' || (button !== 'cross' && button !== 'start')) return false;
@@ -552,7 +554,8 @@ window.addEventListener('keydown', (event) => {
 }, { signal: listeners.signal });
 document.addEventListener('visibilitychange', () => sounds.setHidden(document.hidden), { signal: listeners.signal });
 window.addEventListener('keydown', () => setInputMode('keyboard'), { signal: listeners.signal });
-window.addEventListener('pointerdown', (event) => setInputMode(event.pointerType === 'touch' ? 'touch' : 'keyboard'), { signal: listeners.signal });
+// Only a real pointer: the gamepad's cursor on the desktop sends its own (untrusted) pointer events.
+window.addEventListener('pointerdown', (event) => { if (event.isTrusted) setInputMode(event.pointerType === 'touch' ? 'touch' : 'keyboard'); }, { signal: listeners.signal });
 window.addEventListener('touchstart', () => {
   if (touch) return;
   touch = true;

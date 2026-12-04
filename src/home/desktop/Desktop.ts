@@ -3,6 +3,8 @@ import { getLanguage, t, type MessageKey } from '../../core/i18n.ts';
 import { HEAD_OUTLINE } from '../../ui/silhouettes.ts';
 import { WindowManager, type DesktopApp } from './WindowManager.ts';
 import { outlineCentre } from '../StartScreen.ts';
+import type { PadState } from '../../input/GamepadInput.ts';
+import { VirtualCursor } from './VirtualCursor.ts';
 
 export type DesktopLink = { id: string; link: string; label: string };
 
@@ -69,6 +71,8 @@ export class Desktop {
   private apps: DesktopApp[] = [];
   private inerted: HTMLElement[] = [];
   private returnFocus?: HTMLElement;
+  /** The gamepad's cursor: the left stick moves it, ✕/A and △/Y are its buttons, the right stick scrolls. */
+  private readonly cursor: VirtualCursor;
 
   constructor(parent: HTMLElement, host: HTMLElement, options: DesktopOptions) {
     this.host = host;
@@ -99,6 +103,7 @@ export class Desktop {
         </footer>
       </div>`;
     parent.append(this.root);
+    this.cursor = new VirtualCursor(this.root);
     this.icons = this.root.querySelector('.desk-icons')!;
     this.menu = this.root.querySelector('.desk-menu')!;
     this.menuApps = this.root.querySelector('.desk-menu-apps')!;
@@ -153,6 +158,7 @@ export class Desktop {
       this.state = 'open';
       this.root.dataset.state = 'open';
       this.icons.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true });
+      if (document.documentElement.dataset.input === 'gamepad') this.cursor.show();
     }, reduced ? 0 : BOOT_TIME * 1000);
   }
 
@@ -160,6 +166,7 @@ export class Desktop {
   close(): void {
     if (this.state === 'closed' || this.state === 'closing') return;
     this.setMenu(false);
+    this.cursor.reset();
     this.state = 'closing';
     this.root.dataset.state = 'closing';
     window.clearTimeout(this.timer);
@@ -188,16 +195,47 @@ export class Desktop {
     this.windows.close(id);
   }
 
-  /** The gamepad while the desktop is up: the cross moves the focus, ✕ presses, ○ goes back, □ shuts down. */
+  /**
+   * A gamepad button going down while the desktop is up: the front program (a game) takes it first; otherwise ✕/A
+   * and △/Y are the cursor's left and right buttons, the cross pad moves the focus (and the cursor onto it), ○ goes
+   * back, □ shuts down and Start opens the start menu.
+   */
   pad(button: string): boolean {
     if (this.state === 'closed') return false;
     if (this.state !== 'open') return true;
     if (this.menu.hidden && this.windows.topHandle()?.pad?.(button)) return true;
-    if (button === 'up' || button === 'down' || button === 'left' || button === 'right') this.moveFocus(button);
-    else if (button === 'cross') (document.activeElement instanceof HTMLElement && this.root.contains(document.activeElement) ? document.activeElement : undefined)?.click();
+    if (button === 'up' || button === 'down' || button === 'left' || button === 'right') {
+      const focused = this.moveFocus(button);
+      if (focused) this.cursor.moveTo(centre(focused));
+    } else if (button === 'cross') this.cursor.press(0);
+    else if (button === 'triangle') this.cursor.press(2);
     else if (button === 'circle') this.back();
     else if (button === 'square') this.close();
     else if (button === 'start') this.setMenu(this.menu.hidden !== false);
+    return true;
+  }
+
+  /** A gamepad button coming back up: the cursor's button lets go (ending a click or a drag). */
+  padUp(button: string): boolean {
+    if (this.state === 'closed') return false;
+    if (button === 'cross') this.cursor.release(0);
+    else if (button === 'triangle') this.cursor.release(2);
+    return true;
+  }
+
+  /**
+   * The gamepad's sticks each frame while the desktop is up (true: the desktop takes them, the world gets nothing):
+   * the left stick moves the cursor, the right one scrolls. The cursor stays out of the way while a game is played.
+   */
+  padFrame(state: Pick<PadState, 'left' | 'right'>, dt: number): boolean {
+    if (this.state === 'closed') return false;
+    if (this.state !== 'open') return true;
+    if (this.host.dataset.minigame === 'playing') {
+      this.cursor.hide();
+      return true;
+    }
+    this.cursor.move(state.left, dt);
+    this.cursor.scroll(state.right, dt);
     return true;
   }
 
@@ -212,6 +250,7 @@ export class Desktop {
     window.clearTimeout(this.timer);
     window.clearInterval(this.clockTimer);
     this.windows.closeAll();
+    this.cursor.dispose();
     for (const element of this.inerted) element.inert = false;
     this.abort.abort();
     this.root.remove();
@@ -318,7 +357,7 @@ export class Desktop {
   }
 
   /** Move the focus to the nearest button in that direction, within the front window (or the desktop when none). */
-  private moveFocus(direction: Direction): void {
+  private moveFocus(direction: Direction): HTMLElement | undefined {
     const scope = !this.menu.hidden ? this.menu : this.windows.topElement() ?? this.root.querySelector<HTMLElement>('.desk-screen')!;
     const candidates = Array.from(scope.querySelectorAll<HTMLElement>('button:not([disabled]), [tabindex="0"]')).filter((element) => element.offsetParent !== null && !element.closest('[hidden]'));
     // From the desktop the taskbar is reachable too.
@@ -326,7 +365,7 @@ export class Desktop {
     const current = document.activeElement instanceof HTMLElement && candidates.includes(document.activeElement) ? document.activeElement : undefined;
     if (!current) {
       candidates[0]?.focus({ preventScroll: true });
-      return;
+      return candidates[0];
     }
     const from = centre(current);
     const [dx, dy] = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[direction];
@@ -345,6 +384,7 @@ export class Desktop {
       }
     }
     best?.focus({ preventScroll: true });
+    return best;
   }
 }
 

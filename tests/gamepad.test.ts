@@ -95,3 +95,34 @@ test('a plugged-in pad drives the page: presses, holds, the stick, the triggers 
   assert.equal(log.at(-1), 'release kick');
   assert.equal(analog(), undefined);
 });
+
+test('while the DevOS desktop takes the pad, its sticks drive the cursor and nothing reaches the world', () => {
+  let pad: RawPad | null = standard();
+  Object.defineProperty(globalThis.navigator, 'getGamepads', { value: () => [pad && { ...pad, connected: true }], configurable: true });
+  const { log, input, analog } = recorder();
+  const gamepad = new GamepadInput(() => input);
+  let desktop = true;
+  const sticks: { x: number; y: number }[] = [];
+  const ups: string[] = [];
+  gamepad.onButton = () => desktop;
+  gamepad.onButtonUp = (button) => { ups.push(button); return desktop; };
+  gamepad.onFrame = (state) => {
+    if (desktop) sticks.push(state.left);
+    return desktop;
+  };
+  const frame = (pressed: number[] = [], axes = [0, 0, 0, 0]) => {
+    pad = standard(pressed, axes);
+    gamepad.poll();
+  };
+  frame();
+  frame([0], [0.8, 0, 0, 1]);
+  frame([], [0.8, 0, 0, 1]);
+  assert.deepEqual(log, [], 'no jump, and the right stick pushed down does not call Canela');
+  assert.equal(analog(), undefined, 'the character does not walk');
+  assert.ok(sticks.at(-1)!.x > 0.7, 'the left stick reaches the cursor');
+  assert.deepEqual(ups, ['cross'], '✕/A coming up lets go of the cursor\'s click');
+  // Shut down: the pad walks again.
+  desktop = false;
+  frame([], [0, -1, 0, 0]);
+  assert.ok(analog()!.forward > 0.9);
+});
