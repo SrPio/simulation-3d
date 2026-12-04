@@ -1,3 +1,5 @@
+import { SHARE_FOR, isShareCardId, type ShareCardId } from '../share/shareCard.ts';
+import { shareButton } from '../share/ShareDialog.ts';
 import './album.css';
 import { getLanguage, t, type MessageKey } from '../../core/i18n.ts';
 import { SLOTS_PER_PAGE, STAMPS, STAMP_SECTIONS, isSecretSection, stampCount, type Stamp, type StampBook, type StampSection } from '../../core/stamps.ts';
@@ -21,6 +23,8 @@ export type AlbumHooks = {
   reducedMotion: () => boolean;
   /** A page turning. */
   rustle?: () => void;
+  /** Opens the share window for a card (a got sticker or pin that has one, see SHARE_FOR). */
+  share?: (id: ShareCardId) => void;
 };
 
 /**
@@ -127,6 +131,11 @@ class Album {
     const signal = this.abort.signal;
     this.prevButton.addEventListener('click', () => this.flip.prev(), { signal });
     this.nextButton.addEventListener('click', () => this.flip.next(), { signal });
+    // A got sticker or pin with a card to share opens the share window.
+    this.stage.addEventListener('click', (event) => {
+      const card = (event.target as Element).closest<HTMLElement>('[data-share-card]')?.dataset.shareCard;
+      if (card && isShareCardId(card)) hooks.share?.(card);
+    }, { signal });
     // The contents page's lines go to their section.
     this.stage.addEventListener('click', (event) => {
       const go = (event.target as Element).closest<HTMLElement>('[data-go]')?.dataset.go;
@@ -411,6 +420,12 @@ class Album {
     }).join('')}</div>`;
   }
 
+  /** The Share button for a got sticker or pin that has a card (none without the share hook). */
+  private shareFor(kind: 'stamp' | 'pin', id: string): string {
+    const card = (SHARE_FOR[kind] as Record<string, ShareCardId | undefined>)[id];
+    return card && this.hooks.share ? shareButton(card, 'album-share') : '';
+  }
+
   /** The pins: the ones got with where and when, and as shadows the ones still to find this season and the secret ones. */
   private pinsPage(): string {
     const list = albumPins(this.hooks.pins.state, this.hooks.season);
@@ -421,7 +436,7 @@ class Album {
       // Not got yet: a shadow. A season pin says which event hides it; an earned one only gives its vague clue.
       if (!got && pin.kind === 'earned') return `<li class="album-pin is-locked" data-season-pin="${pin.id}"><span class="album-pin-face">${picture}</span><strong>${t('album.pinSecret')}</strong><small>${t(`pins.${pin.id}.hint` as MessageKey)}</small></li>`;
       if (!got) return `<li class="album-pin is-locked" data-season-pin="${pin.id}"><span class="album-pin-face">${picture}</span><strong>${from}</strong><small>${t('album.pinHidden')}</small></li>`;
-      return `<li class="album-pin is-got" data-season-pin="${pin.id}"><span class="album-pin-face">${picture}</span><strong>${t(`pins.${pin.id}.name` as MessageKey)}</strong><small>${from} · ${date.format(got)}</small></li>`;
+      return `<li class="album-pin is-got" data-season-pin="${pin.id}"><span class="album-pin-face">${picture}</span><strong>${t(`pins.${pin.id}.name` as MessageKey)}</strong><small>${from} · ${date.format(got)}</small>${this.shareFor('pin', pin.id)}</li>`;
     }).join('');
     return `
       <h3 class="album-heading">${t('album.pinsPage')}</h3>
@@ -445,7 +460,7 @@ class Album {
         const hint = t(`stamps.${stamp.id}.hint` as MessageKey);
         return `<li class="album-stamp is-locked" data-stamp="${stamp.id}">${face('<span class="album-unknown">?</span>')}<small>${hint}</small></li>`;
       }
-      return `<li class="album-stamp is-got" data-stamp="${stamp.id}">${face(art(stamp))}<strong>${name}</strong><small>${t('album.got', { date: date.format(got) })}</small></li>`;
+      return `<li class="album-stamp is-got" data-stamp="${stamp.id}">${face(art(stamp))}<strong>${name}</strong><small>${t('album.got', { date: date.format(got) })}</small>${this.shareFor('stamp', stamp.id)}</li>`;
     }).join('')
       // A section not full yet keeps its empty places, so its stickers are the same size as elsewhere.
       + '<li class="album-stamp is-empty" aria-hidden="true"><span class="album-stamp-face"></span></li>'.repeat(Math.max(0, SLOTS_PER_PAGE - count.total));

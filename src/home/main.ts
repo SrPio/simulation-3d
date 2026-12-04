@@ -5,6 +5,9 @@ import './nitroGauge.css';
 import './cineMode.css';
 import './toasts.css';
 import './desktop/desktop.css';
+import './share/share.css';
+import { ShareDialog, shareIcon } from './share/ShareDialog.ts';
+import { SHARE_FOR, type ShareCardId } from './share/shareCard.ts';
 import { LANGUAGES, getLanguage, initialLanguage, isLanguage, setLanguage, t, type MessageKey } from '../core/i18n.ts';
 import { QUALITY, isQualityId, readPreferences, savePreferences } from '../core/quality.ts';
 import { isBoardKind } from '../core/hoverboard.ts';
@@ -228,6 +231,8 @@ const touchControls = new TouchControls(app.querySelector<HTMLDivElement>('.room
 const nitroGauge = new NitroGauge(app.querySelector<HTMLDivElement>('.room-page')!, host, halloween ? 'tube' : christmas ? 'thruster' : 'bottle');
 const page = app.querySelector<HTMLDivElement>('.room-page')!;
 const toasts = new Toasts(page, host);
+/** The window that shares a picture earned in the world (src/home/share/): from a toast or the album. */
+const shareDialog = new ShareDialog(page, host, { click: () => sounds.play('ui') });
 const cine = new URLSearchParams(window.location.search).has('cine');
 /** The laptop's screen: opens when the lid has finished opening, pauses the world, and closes the laptop when shut down. */
 /** Canela: what closing the laptop does (she comes, or goes home), set from her program on the desktop. */
@@ -269,7 +274,10 @@ function pickPin(id: string): void {
   const pin = PINS.find((item) => item.id === id);
   const picture = pin ? `<img src="${import.meta.env.BASE_URL}${pin.image}" alt="">` : STAMP_ICON;
   const text = pin?.kind === 'earned' ? 'pins.earned' : 'pins.got';
-  toasts.show({ id: `pin-${id}`, text: t(text, { name: t(`pins.${id}.name` as MessageKey) }), art: picture, duration: 8 });
+  // A pin with a picture to share (the easter egg's) offers it right away.
+  const card = (SHARE_FOR.pin as Record<string, ShareCardId | undefined>)[id];
+  const action = card ? { label: t('share.open'), icon: shareIcon(), run: () => shareDialog.open(card) } : undefined;
+  toasts.show({ id: `pin-${id}`, text: t(text, { name: t(`pins.${id}.name` as MessageKey) }), art: picture, duration: card ? 12 : 8, action });
   sounds.play('best');
 }
 const progress = readProgress(storage);
@@ -289,7 +297,7 @@ if (import.meta.env.DEV) (window as unknown as { simulationStamps: StampBook }).
 if (import.meta.env.DEV) (window as unknown as { simulationViewer: () => CharacterViewer | undefined }).simulationViewer = () => viewer;
 desktop.setApps(desktopApps({
   launch: (id) => desktop.launch(id),
-  album: { stamps, pins, season, host, reducedMotion: motionReduced, rustle: () => sounds.play('cloth'), stick: () => sounds.play('pop') },
+  album: { stamps, pins, season, host, reducedMotion: motionReduced, rustle: () => sounds.play('cloth'), stick: () => sounds.play('pop'), share: (id) => shareDialog.open(id) },
   sled: { host, season, quality: () => preferences.quality, reducedMotion: motionReduced, sounds },
   dog: {
     present: () => viewer?.dogHere ?? false,
@@ -368,10 +376,10 @@ gamepad.inZone = () => (host.dataset.sign ?? 'none') !== 'none';
 gamepad.onMenu = () => setMenu(tools.hidden !== false);
 gamepad.onUse = (kind) => setInputMode('gamepad', kind);
 // On the loading screen ✕/A or Start presses START.
-gamepad.onButtonUp = (button) => desktop.padUp(button);
-gamepad.onFrame = (state, dt) => desktop.padFrame(state, dt);
+gamepad.onButtonUp = (button) => !shareDialog.isOpen && desktop.padUp(button);
+gamepad.onFrame = (state, dt) => !shareDialog.isOpen && desktop.padFrame(state, dt);
 gamepad.onButton = (button) => {
-  if (desktop.pad(button)) return true;
+  if (shareDialog.pad(button) || desktop.pad(button)) return true;
   if (start.current !== 'ready' || (button !== 'cross' && button !== 'start')) return false;
   start.press();
   return true;

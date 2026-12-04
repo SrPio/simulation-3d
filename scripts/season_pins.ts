@@ -3,16 +3,19 @@
  * white background) becomes a small transparent WebP in public/pins/. The white round the drawing is taken away by
  * filling it from the picture's border (and from any `holes`: white pockets the outline closes off from the border),
  * the outline's soft edge against that white is turned into transparency (unblended from white), and the drawing is
- * cropped to its bounds and scaled to `height` pixels tall.
- * Run by hand: `node scripts/season_pins.ts`.
+ * cropped to its bounds and scaled to `height` pixels tall. Pictures for the share cards (src/home/share/shareCard.ts)
+ * are cut the same way, from assets/share/ into public/share/ (`dir: 'share'`).
+ * Run by hand: `node scripts/season_pins.ts [id …]` (only those ids when given).
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 
 type Source = {
-  /** assets/pins/<file> → public/pins/<id>.webp */
+  /** assets/<dir>/<file> → public/<dir>/<id>.webp */
   file: string;
+  /** 'pins' (the default) or 'share'. */
+  dir?: 'pins' | 'share';
   id: string;
   /** Height of the web picture (px); the album and the world never draw it larger. */
   height: number;
@@ -24,6 +27,8 @@ const SOURCES: Source[] = [
   { file: 'christmas-snowman.jpg', id: 'christmas-snowman', height: 480, holes: [] },
   // The character riding the silver hoverboard out of the easter egg (earned, not found on the map).
   { file: 'easter-hoverboard.png', id: 'easter-hoverboard', height: 480, holes: [[525, 720]] },
+  // The character throwing the easter egg up, for the share card got with the silver hoverboard.
+  { file: 'easter-egg.png', id: 'easter-egg', dir: 'share', height: 1100, holes: [] },
 ];
 
 /** Runs in the page: cuts the drawing out and returns it as a WebP data URL and its size. */
@@ -125,13 +130,16 @@ async function cut({ url, height, holes }: { url: string; height: number; holes:
 const root = fileURLToPath(new URL('..', import.meta.url));
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
 const page = await browser.newPage();
-await mkdir(`${root}public/pins`, { recursive: true });
+const only = process.argv.slice(2);
 for (const source of SOURCES) {
-  const bytes = await readFile(`${root}assets/pins/${source.file}`);
+  if (only.length && !only.includes(source.id)) continue;
+  const dir = source.dir ?? 'pins';
+  await mkdir(`${root}public/${dir}`, { recursive: true });
+  const bytes = await readFile(`${root}assets/${dir}/${source.file}`);
   const url = `data:image/${source.file.endsWith('.png') ? 'png' : 'jpeg'};base64,${bytes.toString('base64')}`;
   const result = await page.evaluate(cut, { url, height: source.height, holes: source.holes });
   const webp = Buffer.from(result.url.split(',')[1], 'base64');
-  await writeFile(`${root}public/pins/${source.id}.webp`, webp);
+  await writeFile(`${root}public/${dir}/${source.id}.webp`, webp);
   console.log(`${source.id}.webp ${result.width}×${result.height} ${(webp.length / 1024).toFixed(1)} KB`);
 }
 await browser.close();

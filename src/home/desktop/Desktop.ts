@@ -1,3 +1,4 @@
+import { shareDialogOpen } from '../share/ShareDialog.ts';
 import githubLogo from '../../../assets/logos/github.svg?raw';
 import { getLanguage, t, type MessageKey } from '../../core/i18n.ts';
 import { HEAD_OUTLINE } from '../../ui/silhouettes.ts';
@@ -269,7 +270,8 @@ export class Desktop {
   }
 
   private readonly onKey = (event: KeyboardEvent): void => {
-    if (this.state === 'closed') return;
+    // The share window over the desktop takes the keys itself.
+    if (this.state === 'closed' || shareDialogOpen()) return;
     event.stopPropagation();
     if (this.state !== 'open') {
       event.preventDefault();
@@ -296,7 +298,7 @@ export class Desktop {
   };
 
   private readonly onKeyUp = (event: KeyboardEvent): void => {
-    if (this.state === 'closed') return;
+    if (this.state === 'closed' || shareDialogOpen()) return;
     event.stopPropagation();
     if (this.windows.topHandle()?.key?.(event, false)) event.preventDefault();
   };

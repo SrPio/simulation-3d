@@ -10,6 +10,8 @@ export type Toast = {
   art?: string;
   /** Seconds on screen. */
   duration?: number;
+  /** A button under the text (the toast closes when it is pressed). */
+  action?: { label: string; icon?: string; run(): void };
 };
 
 const DEFAULT_DURATION = 6;
@@ -55,9 +57,22 @@ export class Toasts {
     if (!toast || this.disposed) return;
     const element = document.createElement('div');
     element.className = 'toast';
-    element.innerHTML = `<span class="toast-icon" aria-hidden="true">${toast.art ?? `<svg viewBox="0 0 100 100"><path fill-rule="evenodd" d="${ACTION_ICONS[toast.icon ?? 'laptop']}"></path></svg>`}</span><p class="toast-text"></p><button type="button" class="toast-close" aria-label="×">×</button>`;
+    element.innerHTML = `<span class="toast-icon" aria-hidden="true">${toast.art ?? `<svg viewBox="0 0 100 100"><path fill-rule="evenodd" d="${ACTION_ICONS[toast.icon ?? 'laptop']}"></path></svg>`}</span><div class="toast-body"><p class="toast-text"></p></div><button type="button" class="toast-close" aria-label="×">×</button>`;
     element.querySelector('.toast-text')!.textContent = toast.text;
-    element.querySelector('button')!.addEventListener('click', () => this.leave());
+    element.querySelector('.toast-close')!.addEventListener('click', () => this.leave());
+    const action = toast.action;
+    if (action) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'share-chip toast-action';
+      button.innerHTML = `${action.icon ?? ''}<span></span>`;
+      button.querySelector('span')!.textContent = action.label;
+      button.addEventListener('click', () => {
+        this.leave();
+        action.run();
+      });
+      element.querySelector('.toast-body')!.append(button);
+    }
     this.root.append(element);
     this.host.dataset.toast = toast.id;
     const timer = window.setTimeout(() => this.leave(), (toast.duration ?? DEFAULT_DURATION) * 1000);
