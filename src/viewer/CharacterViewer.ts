@@ -19,7 +19,7 @@ import {
   loadUnivalle, modelVersions, outsideFile, roomFile, univalleFile, experienceFile, loadExperience, halloweenFile, loadHalloween,
   christmasFile, loadChristmas, easterFile, loadEaster, type ModelVersionId, type SceneId,
 } from '../core/loadAssets';
-import { EGG, eggState, readEggHatched, saveEggHatched } from '../core/easterEgg.ts';
+import { EGG, crackStage, eggState, readEggHatched, rollWear, saveEggHatched } from '../core/easterEgg.ts';
 import { EasterEggView, takeEaster } from '../scene/EasterEgg.ts';
 import { DOWNLOAD_SHARE, ProgressMeter } from '../core/loadProgress.ts';
 import { distanceGain, type SoundName, type Sounds } from '../audio/Sounds.ts';
@@ -337,7 +337,11 @@ export class CharacterViewer {
   /** The easter egg behind the room (and, once broken, its halves and the silver hoverboard coming out of it). */
   private easter?: EasterEggView;
   /** Kicks the egg has taken this visit, and whether it is broken (on this visit or an earlier one). */
+  /** How worn the easter egg is, in kicks: one per kick plus what moving it wore (rollWear). */
   private eggKicks = 0;
+  /** Where the egg's base was last frame, and how long the roll from the last kick still wears nothing (s). */
+  private eggLast?: { x: number; z: number };
+  private eggKickRoll = 0;
   private eggHatched = false;
   private eggShadow = -1;
   /** Spray-painted words and symbols on the outside's surfaces and ground (graffitiData.ts). */
@@ -1436,14 +1440,47 @@ export class CharacterViewer {
   /** A kick reached the egg: it cracks more, and the last kick breaks it. */
   private kickEgg(point: Vector3): void {
     if (!this.easter || this.eggHatched) return;
-    this.eggKicks += 1;
-    this.sound('crack', Math.min(1, 0.45 + this.eggKicks * 0.12), point);
-    if (this.eggKicks < EGG.kicks) {
-      this.easter.crack(point, this.eggKicks, this.view.getWorldDirection(new Vector3()).negate());
-      this.host.dataset.easter = eggState(this.eggKicks, false);
+    this.eggKickRoll = EGG.kickRoll;
+    this.crackEgg(point, crackStage(this.eggKicks) + 1, 0.45);
+  }
+
+  /** The egg is worn to `kicks`: it cracks from `point` when that reaches a new stage, and breaks at the last one. */
+  private crackEgg(point: Vector3, kicks: number, loud: number): void {
+    if (!this.easter || this.eggHatched) return;
+    const before = crackStage(this.eggKicks);
+    this.eggKicks = kicks;
+    this.host.dataset.eggWear = this.eggKicks.toFixed(2);
+    const stage = crackStage(kicks);
+    if (stage <= before) return;
+    this.sound('crack', Math.min(1, loud + stage * 0.12), point);
+    if (stage < EGG.kicks) {
+      this.easter.crack(point, stage, this.view.getWorldDirection(new Vector3()).negate());
+      this.host.dataset.easter = eggState(stage, false);
       return;
     }
     this.hatchEgg();
+  }
+
+  /**
+   * Moving the egg wears it slowly (rollWear): when that reaches a new stage it cracks on the side it was going
+   * towards, more quietly than a kick.
+   */
+  private wearEgg(delta: number): void {
+    const physics = this.physics;
+    const egg = this.eggHatched ? undefined : physics?.eggParts.find((part) => part.kind === 'egg');
+    if (!physics || !egg || !this.easter) return;
+    const base = physics.eggPose(egg).position;
+    const last = this.eggLast;
+    this.eggLast = { x: base.x, z: base.z };
+    this.eggKickRoll = Math.max(0, this.eggKickRoll - delta);
+    if (!last || this.eggKickRoll > 0) return;
+    const dx = base.x - last.x;
+    const dz = base.z - last.z;
+    const wear = rollWear(dx, dz, delta);
+    if (!wear) return;
+    const length = Math.hypot(dx, dz);
+    const point = this.easter.middle().add(new Vector3(dx / length, 0, dz / length).multiplyScalar(this.easter.radius));
+    this.crackEgg(point, this.eggKicks + wear, 0.25);
   }
 
   /** The egg breaks: its halves fly apart, the silver hoverboard comes out, and it stays broken from now on. */
@@ -3337,6 +3374,7 @@ export class CharacterViewer {
     }
     this.syncBags();
     if (this.easter) {
+      this.wearEgg(delta);
       this.easter.sync(this.physics);
       this.easter.update(delta, { x, z }, this.reducedMotion);
     }

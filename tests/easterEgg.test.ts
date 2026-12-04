@@ -3,7 +3,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { test } from 'node:test';
 import { Box3, Mesh, Texture, Vector3, type MeshStandardMaterial, type Object3D } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { EASTER_KEY, EGG, HATCH, crackGlow, crackStage, eggState, hatchPose, readEggHatched, saveEggHatched } from '../src/core/easterEgg.ts';
+import { EASTER_KEY, EGG, HATCH, crackGlow, crackStage, eggState, hatchPose, readEggHatched, rollWear, saveEggHatched } from '../src/core/easterEgg.ts';
 import { RULES } from '../src/core/achievements.ts';
 import { MESSAGES, type MessageKey } from '../src/core/i18n.ts';
 import { EGG_PARTS, PropPhysics } from '../src/world/PropPhysics.ts';
@@ -166,4 +166,21 @@ test('the easter egg sticker opens the album\'s fourth section and is earned whe
       assert.ok(MESSAGES[language][key], `${language} ${key}`);
     }
   }
+});
+
+test('moving the egg wears it too, far more slowly than kicking it', () => {
+  // Breaking it by moving it takes EGG.kicks × EGG.roll metres: much longer than five kicks.
+  assert.ok(EGG.roll >= 5);
+  // Pushed along at walking speed for a second: 1.6 m wears a fifth of a kick.
+  let wear = 0;
+  for (let k = 0; k < 60; k++) wear += rollWear(1.6 / 60, 0, 1 / 60);
+  assert.ok(Math.abs(wear - 1.6 / EGG.roll) < 1e-9);
+  // Walking it the whole way breaks it, the same as five kicks.
+  let walked = 0;
+  for (let k = 0; k < EGG.kicks * EGG.roll * 60 / 1.6 + 1; k++) walked += rollWear(0, 1.6 / 60, 1 / 60);
+  assert.equal(crackStage(walked), EGG.kicks);
+  // Wobbling in place as it rights itself wears nothing, and neither does being put back by Restablecer.
+  assert.equal(rollWear(0.001, 0.001, 1 / 60), 0);
+  assert.equal(rollWear(3, 2, 1 / 60), 0);
+  assert.equal(rollWear(0.05, 0, 0), 0);
 });

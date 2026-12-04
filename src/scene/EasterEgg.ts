@@ -68,9 +68,10 @@ function paintPattern(ctx: CanvasRenderingContext2D): void {
   const { width: W, height: H } = SIZE;
   const y = (up: number) => (1 - up) * H;
   const sky = ctx.createLinearGradient(0, 0, 0, H);
-  sky.addColorStop(0, '#c4aaff');
-  sky.addColorStop(0.35, '#a6e8cf');
-  sky.addColorStop(1, '#93ddc2');
+  // Pink background (the bands, dots and flowers keep their colours over it).
+  sky.addColorStop(0, '#ffb3d6');
+  sky.addColorStop(0.35, '#ff9fcb');
+  sky.addColorStop(1, '#f98cbf');
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, W, H);
   // A pink band with zigzag edges near the bottom.
@@ -279,6 +280,11 @@ export class EasterEggView {
       this.meshes[kind].quaternion.copy(pose.quaternion);
     }
     this.syncShadows();
+  }
+
+  /** The egg's radius (m). */
+  get radius(): number {
+    return this.parts.radius;
   }
 
   /** The middle of the egg as it stands now (where the board comes out). */

@@ -1,6 +1,7 @@
 /**
  * The easter egg hidden behind the room: every kick cracks it a little more and the fifth breaks it, letting out the
- * silver hoverboard. Once broken it stays broken (localStorage), on every visit and through Restablecer: its two halves
+ * silver hoverboard. Moving it wears it too, far more slowly: every EGG.roll metres it is pushed or rolls count as one
+ * kick. Once broken it stays broken (localStorage), on every visit and through Restablecer: its two halves
  * lie where it stood and the board is the player's for good. Pure, no three.js.
  */
 export const EASTER_KEY = 'simulation-3d:easter-egg';
@@ -10,7 +11,25 @@ export const EGG = {
   kicks: 5,
   /** From this many kicks on, warm light shows through the cracks. */
   glowFrom: 3,
+  /** Metres it has to be pushed or roll to crack as much as one kick (so EGG.kicks × roll to break it that way). */
+  roll: 8,
+  /** Slower than this (m/s) its base is only wobbling as it rights itself, which wears nothing. */
+  rollMin: 0.15,
+  /** Farther than this in one frame (m) it was put back (Restablecer), not moved. */
+  rollJump: 0.5,
+  /** For this long after a kick (s), the roll the kick gave it wears nothing: the kick already cracked it. */
+  kickRoll: 1.5,
 };
+
+/**
+ * How much the egg wears (in kicks) when its base moves (dx, dz) metres on the ground in `dt` seconds: the distance
+ * over EGG.roll, or nothing while it only wobbles in place or when it was put back.
+ */
+export function rollWear(dx: number, dz: number, dt: number): number {
+  const distance = Math.hypot(dx, dz);
+  if (!(dt > 0) || distance > EGG.rollJump || distance / dt < EGG.rollMin) return 0;
+  return distance / EGG.roll;
+}
 
 /**
  * The board coming out of the broken egg: it starts `start` of its size at the egg's middle, grows to full size over
@@ -37,7 +56,7 @@ export function saveEggHatched(storage: Pick<Storage, 'setItem'> | undefined): v
   }
 }
 
-/** How cracked the egg is after `kicks` kicks (0 whole … EGG.kicks broken). */
+/** How cracked the egg is after `kicks` kicks, rolling wear included (0 whole … EGG.kicks broken). */
 export function crackStage(kicks: number): number {
   return Math.max(0, Math.min(EGG.kicks, Math.floor(kicks)));
 }
